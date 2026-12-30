@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.Messaging;
@@ -303,26 +302,15 @@ internal static class Program
 
     private static bool IsWinUiProcessRunning()
     {
-        Process[] processes;
         try
         {
-            processes = Process.GetProcessesByName("Wino.Mail.WinUI");
+            return PackagedProcessLocator.IsRunning("Wino.Mail.WinUI", Package.Current.Id.FamilyName);
         }
         catch (Exception ex)
         {
             try { Serilog.Log.Warning(ex, "Could not inspect the WinUI process; background synchronization will remain paused."); }
             catch { }
             return true;
-        }
-
-        try
-        {
-            return processes.Length > 0;
-        }
-        finally
-        {
-            foreach (var process in processes)
-                process.Dispose();
         }
     }
 

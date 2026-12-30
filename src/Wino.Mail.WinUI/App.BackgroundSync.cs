@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,6 +9,7 @@ using Windows.Storage;
 using Wino.Core.Domain.Enums;
 using Wino.Core.Domain.Interfaces;
 using Wino.Mail.WinUI.Activation;
+using Wino.Platform.Windows.Services;
 
 namespace Wino.Mail.WinUI;
 
@@ -143,16 +143,7 @@ public partial class App
     {
         try
         {
-            var processes = Process.GetProcessesByName("Wino.Mail.BackgroundSyncHost");
-            try
-            {
-                return processes.Length > 0;
-            }
-            finally
-            {
-                foreach (var process in processes)
-                    process.Dispose();
-            }
+            return PackagedProcessLocator.IsRunning("Wino.Mail.BackgroundSyncHost", Package.Current.Id.FamilyName);
         }
         catch
         {
