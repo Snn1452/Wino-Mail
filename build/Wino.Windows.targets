@@ -102,6 +102,13 @@
       <PackagingOutputs Remove="@(PackagingOutputs)"
                         Condition="$([System.String]::Copy('%(FullPath)').StartsWith('$(_WinoNativeAotLinkedOutputRoot)'))" />
 
+      <!--
+        PDBPayload is exported separately by WinoExportReleaseSymbols into the version's Symbols directory.
+        Debug symbols are not runtime files and must not inflate the installable MSIX payload.
+      -->
+      <PackagingOutputs Remove="@(PackagingOutputs)"
+                        Condition="'%(PackagingOutputs.Extension)' == '.pdb'" />
+
       <!-- .NET 10 does not surface the ILC executable in ResolvedFileToPublish for this WinUI app. -->
       <PackagingOutputs Include="$(_WinoNativeAotExecutable)" Condition="Exists('$(_WinoNativeAotExecutable)')">
         <TargetPath>$(TargetName).exe</TargetPath>

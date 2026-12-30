@@ -606,6 +606,20 @@
              RemoveProperties="GenerateAppxPackageOnBuild;AppxBundle;AppxBundlePlatforms;UapAppxPackageBuildMode;AppxPackageSigningEnabled;AppxPackageDir;WindowsPackageType" />
     <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
            Text="BackgroundSyncHost publish did not produce Wino.Mail.BackgroundSyncHost.exe." />
+
+    <!--
+      The headless host explicitly disables local AI: it replaces IMailIntelligenceCoordinator with a no-op,
+      removes local AI startup workers, and advertises LocalAi=false. The Wino.AI package still contributes
+      transitive model and ONNX native assets to the publish folder; those are only needed by the foreground
+      WinUI process and must not be copied into the BackgroundSyncHost subfolder.
+    -->
+    <ItemGroup>
+      <_WinoBackgroundAiPayload Include="$(BackgroundSyncHostOutput)Models\**\*" />
+      <_WinoBackgroundAiPayload Include="$(BackgroundSyncHostOutput)onnxruntime*.dll" />
+      <_WinoBackgroundAiPayload Include="$(BackgroundSyncHostOutput)DirectML.dll" />
+    </ItemGroup>
+    <Delete Files="@(_WinoBackgroundAiPayload)" />
+
     <ItemGroup>
       <BackgroundSyncHostContent Include="$(BackgroundSyncHostOutput)**\*" />
       <Content Include="@(BackgroundSyncHostContent)"

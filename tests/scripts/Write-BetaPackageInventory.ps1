@@ -48,6 +48,7 @@ try {
                         Category = $category
                         Path = $normalized
                         SizeBytes = [long]$entry.Length
+                      CompressedSizeBytes = [long]$entry.CompressedLength
                     })
                 }
             }
@@ -64,23 +65,26 @@ try {
     $rows | Sort-Object Package, Path | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding utf8
 
     $totalUncompressed = [long](($rows | Measure-Object -Property SizeBytes -Sum).Sum)
+    $totalCompressed = [long](($rows | Measure-Object -Property CompressedSizeBytes -Sum).Sum)
     $hostRows = @($rows | Where-Object Category -eq 'BackgroundSyncHost')
     $hostBytes = if ($hostRows.Count -gt 0) { [long](($hostRows | Measure-Object -Property SizeBytes -Sum).Sum) } else { 0L }
+    $hostCompressedBytes = if ($hostRows.Count -gt 0) { [long](($hostRows | Measure-Object -Property CompressedSizeBytes -Sum).Sum) } else { 0L }
     $summary = [Collections.Generic.List[string]]::new()
     $summary.Add('## Beta package inventory')
     $summary.Add('')
     $summary.Add(('- MSIXBundle: **{0:N0} bytes** ({1:N2} MiB)' -f $bundleBytes, ($bundleBytes / 1MB)))
     $summary.Add(('- Maximum permitted for publication: **{0:N0} bytes**' -f $MaximumBundleBytes))
     $summary.Add(('- Uncompressed inner package files: **{0:N0} bytes** across {1:N0} files' -f $totalUncompressed, $rows.Count))
-    $summary.Add(('- BackgroundSyncHost files: **{0:N0} bytes** across {1:N0} files' -f $hostBytes, $hostRows.Count))
+    $summary.Add(('- Compressed inner package files: **{0:N0} bytes**' -f $totalCompressed))
+    $summary.Add(('- BackgroundSyncHost files: **{0:N0} uncompressed bytes** and **{1:N0} compressed bytes** across {2:N0} files' -f $hostBytes, $hostCompressedBytes, $hostRows.Count))
     $summary.Add('')
-    $summary.Add('### Largest package files')
+    $summary.Add('### Largest package files by compressed size')
     $summary.Add('')
-    $summary.Add('| Size (bytes) | Package | Path |')
-    $summary.Add('| ---: | --- | --- |')
-    foreach ($row in $rows | Sort-Object SizeBytes -Descending | Select-Object -First 40) {
+    $summary.Add('| Compressed (bytes) | Uncompressed (bytes) | Package | Path |')
+    $summary.Add('| ---: | ---: | --- | --- |')
+    foreach ($row in $rows | Sort-Object CompressedSizeBytes -Descending | Select-Object -First 40) {
         $safePath = $row.Path.Replace('|', '\|')
-        $summary.Add(('| {0:N0} | {1} | {2} |' -f $row.SizeBytes, $row.Package, $safePath))
+        $summary.Add(('| {0:N0} | {1:N0} | {2} | {3} |' -f $row.CompressedSizeBytes, $row.SizeBytes, $row.Package, $safePath))
     }
     $summaryText = $summary -join [Environment]::NewLine
     Write-Host $summaryText
