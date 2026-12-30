@@ -1,4 +1,4 @@
-name: Build installable Store MSIXBundle
+name: Build installable Wino Mail Beta upgrade bundle
 
 on:
   push:
@@ -9,6 +9,7 @@ on:
       - 'src/**'
       - 'build/**'
       - 'scripts/release/windows/**'
+      - 'scripts/release/Assets/Beta/**'
       - 'Directory.*'
       - 'global.json'
       - 'nuget.config'
@@ -19,13 +20,14 @@ permissions:
   contents: read
 
 jobs:
-  build-store-msixbundle:
-    name: Build and install-test Store Preview x64 bundle
+  beta-upgrade:
+    name: Build and install-test WinoMail.Beta 2.2.23.0 x64
     runs-on: windows-latest
     timeout-minutes: 90
     env:
-      STORE_PACKAGE_NAME: 58272BurakKSE.WinoMailPreview
-      STORE_PUBLISHER: CN=51FBDAF3-E212-4149-89A2-A2636B3BC911
+      PACKAGE_NAME: WinoMail.Beta
+      EXPECTED_PACKAGE_FAMILY: WinoMail.Beta_7rjpmfvdmr0e4
+      EXPECTED_VERSION: 2.2.23.0
     steps:
       - name: Check out the exact source commit
         uses: actions/checkout@v4
@@ -35,114 +37,182 @@ jobs:
         with:
           dotnet-version: 11.0.100
 
-      - name: Validate Store identity and create a temporary test certificate
-        id: certificate
+      - name: Verify the Beta identity and create a temporary signing certificate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
-          $profile = Get-Content -LiteralPath 'src/Wino.Mail.WinUI/release-profile.json' -Raw | ConvertFrom-Json
-          if ([string]$manifest.Package.Identity.Name -cne $env:STORE_PACKAGE_NAME -or
-              [string]$manifest.Package.Identity.Publisher -cne $env:STORE_PUBLISHER -or
-              [string]$profile.PackageName -cne $env:STORE_PACKAGE_NAME -or
-              [string]$profile.Publisher -cne $env:STORE_PUBLISHER) {
-            throw 'The source manifest and Store release profile do not have the expected Preview identity.'
+          $profile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Beta.json' -Raw | ConvertFrom-Json
+          if ([string]$manifest.Package.Identity.Version -cne $env:EXPECTED_VERSION) {
+            throw "The source version is $($manifest.Package.Identity.Version), expected $env:EXPECTED_VERSION."
           }
-          $version = [string]$manifest.Package.Identity.Version
-          if ($version -notmatch '^[1-9]\d*\.\d+\.\d+\.0$') { throw "Invalid Store package version: $version" }
+          if ([string]$profile.PackageName -cne $env:PACKAGE_NAME) {
+            throw "The Beta profile package name is not $env:PACKAGE_NAME."
+          }
+          if ([string]$profile.Publisher -cne 'CN=Burak Kaan Köse, O=Burak Kaan Köse, L=Wroclaw, S=Dolnośląskie, C=PL') {
+            throw 'The Beta publisher does not match the established WinoMail.Beta identity.'
+          }
 
-          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:STORE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $profile.Publisher -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
           if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
-            throw 'Could not create the temporary Store test signing certificate.'
+            throw 'Could not create the temporary Beta signing certificate.'
           }
 
-          $releaseRoot = Join-Path $env:RUNNER_TEMP 'WinoStoreReleases'
-          New-Item -ItemType Directory -Path $releaseRoot -Force | Out-Null
-          "RELEASE_ROOT=$releaseRoot" >> $env:GITHUB_ENV
-          "STORE_VERSION=$version" >> $env:GITHUB_ENV
-          "STORE_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
-          "STORE_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
-          Write-Host "Building $env:STORE_PACKAGE_NAME version $version for x64."
+          "CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+          Write-Host "Target: $env:PACKAGE_NAME $env:EXPECTED_VERSION x64"
+          Write-Host "Expected package family: $env:EXPECTED_PACKAGE_FAMILY"
 
-      - name: Build, package, verify and locally sign the Store MSIXBundle
+      - name: Build and sign the Beta MSIXBundle
+        id: build
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          pwsh -NoProfile -File .\scripts\release\windows\build-releases.ps1 -NonInteractive -SkipTranslation -Store -Architectures x64 -StoreTestCertificateThumbprint $env:STORE_CERT_THUMBPRINT -OutputRoot $env:RELEASE_ROOT
-          if ($LASTEXITCODE -ne 0) { throw 'The official Store release build failed.' }
+          $releaseScript = Join-Path $env:GITHUB_WORKSPACE 'scripts/release/windows/build-releases.ps1'
+          $outputRoot = Join-Path $env:RUNNER_TEMP 'Wino Beta Upgrade'
+          $betaAssets = Join-Path $env:GITHUB_WORKSPACE 'scripts/release/Assets/Beta'
 
-          $storeDirectory = Join-Path (Join-Path $env:RELEASE_ROOT $env:STORE_VERSION) 'Store'
-          $bundle = Join-Path $storeDirectory "WinoMail_Store_$env:STORE_VERSION.msixbundle"
-          $certificate = Join-Path $storeDirectory 'WinoMail_Store_TestCertificate.cer'
-          foreach ($file in @($bundle, $certificate)) {
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-              throw "The required installable Store output is missing: $file"
+          # Use the repository's existing Release compiler and MSIX packager.
+          # Only Azure signing is replaced by a short-lived certificate for this install test.
+          . $releaseScript -NonInteractive -SkipTranslation -Beta -Architectures x64 -BetaAssetsPath $betaAssets -OutputRoot $outputRoot
+
+          $script:CiTestCertificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$env:CERT_THUMBPRINT" -ErrorAction Stop
+          if (-not $script:CiTestCertificate.HasPrivateKey) {
+            throw 'The temporary Beta certificate has no accessible private key.'
+          }
+
+          function Sign-SideloadRelease {
+            param(
+              [string]$Bundle,
+              [object]$Plan,
+              [object]$Tools,
+              [object]$Signing,
+              [string]$Staging,
+              [string]$Channel = 'Sideload'
+            )
+
+            $profile = Get-ReleaseProfile $Plan $Channel
+            $manifest = Get-ArchiveXml $Bundle 'AppxMetadata/AppxBundleManifest.xml'
+            Assert-ReleaseIdentity $manifest.Bundle.Identity $profile.PackageName $script:CiTestCertificate.Subject $Plan.Version
+
+            $channelInfo = @($Plan.SideloadChannels | Where-Object { $_.Name -eq $Channel } | Select-Object -First 1)
+            if ($channelInfo.Count -ne 1) { throw "Release channel '$Channel' was not found." }
+
+            $releaseStaging = Split-Path -Parent $Staging
+            $readyFolder = Join-Path $releaseStaging "ready/$Channel"
+            New-Item -ItemType Directory -Path $readyFolder -Force | Out-Null
+            Invoke-ReleaseTool $Tools.SignTool @('sign', '/fd', 'SHA256', '/sha1', $script:CiTestCertificate.Thumbprint, $Bundle) (Join-Path $Staging 'logs/sign-beta-test.log')
+
+            $signature = Get-AuthenticodeSignature -LiteralPath $Bundle
+            if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or
+                $signature.SignerCertificate.Thumbprint -cne $script:CiTestCertificate.Thumbprint) {
+              throw 'The Beta bundle signature does not match the temporary certificate.'
+            }
+
+            $certificatePath = Join-Path $readyFolder 'WinoMail_Beta_TestCertificate.cer'
+            Export-Certificate -Cert $script:CiTestCertificate -FilePath $certificatePath -Type CERT -Force | Out-Null
+            if (-not (Test-Path -LiteralPath $certificatePath -PathType Leaf)) {
+              throw 'The Beta test certificate was not exported.'
             }
           }
 
-          $signature = Get-AuthenticodeSignature -LiteralPath $bundle
-          if ($signature.Status -ne 'Valid' -or
-              $null -eq $signature.SignerCertificate -or
-              $signature.SignerCertificate.Thumbprint -cne $env:STORE_CERT_THUMBPRINT) {
-            throw 'The Store MSIXBundle signature does not match the temporary test certificate.'
+          $selection = [pscustomobject]@{ Store = $false; Beta = $true; Sideload = $false; Architectures = @('x64') }
+          $plan = New-ReleasePlan $selection
+          if ($plan.Version -cne $env:EXPECTED_VERSION -or $plan.StoreName -cne '58272BurakKSE.WinoMailPreview') {
+            throw 'The Store source build version or identity changed unexpectedly.'
+          }
+          $tools = Get-ReleaseTools $selection
+          $distribution = Get-ReleaseDistributionConfiguration @{
+            AppInstallerUri = 'https://ci.invalid/WinoMailBetaIsolated.appinstaller'
+            PackageBaseUri = 'https://ci.invalid/'
+          }
+          $signing = [pscustomobject]@{
+            Distributions = @{ Beta = $distribution }
+            Configuration = [pscustomobject]@{ PublisherSubject = $script:CiTestCertificate.Subject }
           }
 
-          $bundleHash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
-          $certificateHash = (Get-FileHash -LiteralPath $certificate -Algorithm SHA256).Hash.ToLowerInvariant()
-          $metadata = [ordered]@{
-            SchemaVersion = 1
+          $null = Invoke-ReleaseBuild $plan $tools $signing $null
+
+          $releaseDirectory = Join-Path (Join-Path $outputRoot $env:EXPECTED_VERSION) 'Beta'
+          $bundle = Join-Path $releaseDirectory "WinoMail_Beta_$env:EXPECTED_VERSION.msixbundle"
+          $certificate = Join-Path $releaseDirectory 'WinoMail_Beta_TestCertificate.cer'
+          foreach ($file in @($bundle, $certificate)) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Required Beta output is missing: $file"
+            }
+          }
+
+          $bundleManifest = Get-ArchiveXml $bundle 'AppxMetadata/AppxBundleManifest.xml'
+          Assert-ReleaseIdentity $bundleManifest.Bundle.Identity $env:PACKAGE_NAME $script:CiTestCertificate.Subject $env:EXPECTED_VERSION
+          $signature = Get-AuthenticodeSignature -LiteralPath $bundle
+          if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or
+              $signature.SignerCertificate.Thumbprint -cne $env:CERT_THUMBPRINT) {
+            throw 'The final Beta MSIXBundle signature is invalid.'
+          }
+
+          $metadataPath = Join-Path $releaseDirectory 'artifact-metadata.json'
+          [ordered]@{
             Repository = $env:GITHUB_REPOSITORY
             CommitSha = $env:GITHUB_SHA
-            WorkflowRunId = [long]$env:GITHUB_RUN_ID
-            PackageName = $env:STORE_PACKAGE_NAME
-            Publisher = $env:STORE_PUBLISHER
-            PackageVersion = $env:STORE_VERSION
+            RunId = [long]$env:GITHUB_RUN_ID
+            PackageName = $env:PACKAGE_NAME
+            PackageFamilyName = $env:EXPECTED_PACKAGE_FAMILY
+            Publisher = $script:CiTestCertificate.Subject
+            Version = $env:EXPECTED_VERSION
             Architecture = 'x64'
             BundleFile = [IO.Path]::GetFileName($bundle)
             BundleSizeBytes = (Get-Item -LiteralPath $bundle).Length
-            BundleSha256 = $bundleHash
+            BundleSha256 = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
             CertificateFile = [IO.Path]::GetFileName($certificate)
-            CertificateThumbprint = $env:STORE_CERT_THUMBPRINT
-            CertificateSha256 = $certificateHash
-            SignatureStatus = [string]$signature.Status
-          }
-          $metadataPath = Join-Path $storeDirectory 'artifact-metadata.json'
-          $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $metadataPath -Encoding utf8
+            CertificateThumbprint = $env:CERT_THUMBPRINT
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $metadataPath -Encoding utf8
 
           "BUNDLE_PATH=$bundle" >> $env:GITHUB_ENV
           "CERTIFICATE_PATH=$certificate" >> $env:GITHUB_ENV
           "METADATA_PATH=$metadataPath" >> $env:GITHUB_ENV
+          "BETA_RELEASE_DIR=$releaseDirectory" >> $env:GITHUB_ENV
           Write-Host "Bundle size: $((Get-Item -LiteralPath $bundle).Length) bytes"
-          Write-Host "Bundle SHA-256: $bundleHash"
+          Write-Host "Bundle SHA-256: $((Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash)"
 
-      - name: Install the exact signed Store bundle
+      - name: Install the Beta bundle and verify the existing package family
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Import-Certificate -FilePath $env:CERTIFICATE_PATH -CertStoreLocation 'Cert:\CurrentUser\TrustedPeople' | Out-Null
-          Add-AppxPackage -Path $env:BUNDLE_PATH -ErrorAction Stop
 
-          $package = Get-AppxPackage -Name $env:STORE_PACKAGE_NAME |
-            Where-Object { $_.Version -eq [version]$env:STORE_VERSION } |
+          $dependenciesRoot = Join-Path $env:BETA_RELEASE_DIR 'Dependencies'
+          $dependencies = @()
+          if (Test-Path -LiteralPath $dependenciesRoot -PathType Container) {
+            $dependencies = @(Get-ChildItem -LiteralPath $dependenciesRoot -File -Recurse |
+              Where-Object { $_.Extension -in '.appx', '.msix' } |
+              Select-Object -ExpandProperty FullName)
+          }
+          if ($dependencies.Count -gt 0) {
+            Add-AppxPackage -Path $env:BUNDLE_PATH -DependencyPath $dependencies -ErrorAction Stop
+          } else {
+            Add-AppxPackage -Path $env:BUNDLE_PATH -ErrorAction Stop
+          }
+
+          $package = Get-AppxPackage -Name $env:PACKAGE_NAME |
+            Where-Object { $_.Version -eq [version]$env:EXPECTED_VERSION } |
             Select-Object -First 1
-          if ($null -eq $package) {
-            throw 'Windows did not register the installed Store Preview package.'
+          if ($null -eq $package) { throw 'Windows did not register WinoMail.Beta 2.2.23.0.' }
+          if ([string]$package.PackageFamilyName -cne $env:EXPECTED_PACKAGE_FAMILY) {
+            throw "Package family mismatch: $($package.PackageFamilyName). This would not upgrade the installed 2.2.11 package."
           }
           if ([string]$package.Architecture -cne 'X64') {
-            throw "Installed package architecture is $($package.Architecture), expected X64."
+            throw "Package architecture mismatch: $($package.Architecture)."
           }
           $installedManifest = Get-AppxPackageManifest -Package $package
-          if ([string]$installedManifest.Package.Identity.Name -cne $env:STORE_PACKAGE_NAME -or
-              [string]$installedManifest.Package.Identity.Publisher -cne $env:STORE_PUBLISHER -or
-              [string]$installedManifest.Package.Identity.Version -cne $env:STORE_VERSION) {
-            throw 'Installed package identity differs from the expected Store Preview identity.'
+          if ([string]$installedManifest.Package.Identity.Publisher -cne 'CN=Burak Kaan Köse, O=Burak Kaan Köse, L=Wroclaw, S=Dolnośląskie, C=PL') {
+            throw 'The installed package publisher differs from the existing Beta publisher.'
           }
-          Write-Host "Windows installed $($package.PackageFullName) successfully."
+          Write-Host "Verified install: $($package.PackageFullName)"
+          Write-Host "Same package family as the existing 2.2.11 installation: $($package.PackageFamilyName)"
 
-      - name: Upload the installable Store MSIXBundle and its test certificate
+      - name: Upload the exact installable Beta bundle
         uses: actions/upload-artifact@v4
         with:
-          name: WinoMailPreview-Store-MSIXBundle-x64
+          name: WinoMail-Beta-2.2.23.0-x64-MSIXBundle
           path: |
             ${{ env.BUNDLE_PATH }}
             ${{ env.CERTIFICATE_PATH }}
@@ -151,30 +221,29 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-      - name: Upload build diagnostics if the package build or install test fails
+      - name: Upload build logs if compilation or installation fails
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: WinoMailPreview-Store-build-diagnostics
+          name: WinoMail-Beta-2.2.23.0-build-diagnostics
           path: |
-            ${{ runner.temp }}/WinoStoreReleases/.staging/**/logs/**
+            ${{ runner.temp }}/Wino Beta Upgrade/.staging/**/logs/**
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Remove the test package and temporary certificates
+      - name: Remove only the temporary CI package and certificate
         if: always()
         shell: pwsh
         run: |
-          if ($env:STORE_VERSION) {
-            Get-AppxPackage -Name $env:STORE_PACKAGE_NAME -ErrorAction SilentlyContinue |
-              Where-Object { $_.Version -eq [version]$env:STORE_VERSION } |
+          if ($env:EXPECTED_VERSION) {
+            Get-AppxPackage -Name $env:PACKAGE_NAME -ErrorAction SilentlyContinue |
+              Where-Object { $_.Version -eq [version]$env:EXPECTED_VERSION } |
               Remove-AppxPackage -ErrorAction SilentlyContinue
           }
-
-          if ($env:STORE_CERT_THUMBPRINT) {
+          if ($env:CERT_THUMBPRINT) {
             foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
               Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue |
-                Where-Object Thumbprint -eq $env:STORE_CERT_THUMBPRINT |
+                Where-Object Thumbprint -eq $env:CERT_THUMBPRINT |
                 Remove-Item -Force -ErrorAction SilentlyContinue
             }
           }
