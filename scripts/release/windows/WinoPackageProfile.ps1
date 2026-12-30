@@ -29,11 +29,12 @@ function Set-WinoManifestProfile {
     param([xml]$Manifest, [object]$Profile)
 
     $Manifest.Package.Properties.DisplayName = $Profile.DisplayNames.Mail
-    $entries = @{ App = 'Mail'; CalendarApp = 'Calendar'; ContactsApp = 'People'; ToDoApp = 'Tasks' }
+    $entries = @{ App = 'Mail'; CalendarApp = 'Calendar'; ContactsApp = 'People'; ToDoApp = 'Tasks'; BackgroundSyncHost = 'Mail' }
     foreach ($app in $Manifest.Package.Applications.Application) {
         $mode = $entries[[string]$app.Id]
         if (-not $mode) { throw "Unknown packaged application: $($app.Id)" }
         $name = $Profile.DisplayNames.$mode
+        if ($app.Id -eq 'BackgroundSyncHost') { $name = "${name} Background Service" }
         $visual = $app.SelectSingleNode("*[local-name()='VisualElements']")
         $visual.SetAttribute('DisplayName', $name)
         foreach ($startup in $app.SelectNodes(".//*[local-name()='StartupTask']")) { $startup.SetAttribute('DisplayName', "$name Startup Service") }
