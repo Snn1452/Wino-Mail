@@ -60,7 +60,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     concurrency:
-      group: beta-validation-runtime-${{ github.ref }}
+      group: beta-validation-runtime-${{ github.ref }}-${{ github.sha }}
       cancel-in-progress: true
     steps:
       - name: Checkout
