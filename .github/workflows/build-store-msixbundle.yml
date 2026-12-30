@@ -26,7 +26,6 @@ jobs:
     env:
       STORE_PACKAGE_NAME: 58272BurakKSE.WinoMailPreview
       STORE_PUBLISHER: CN=51FBDAF3-E212-4149-89A2-A2636B3BC911
-      RELEASE_ROOT: ${{ runner.temp }}\\WinoStoreReleases
     steps:
       - name: Check out the exact source commit
         uses: actions/checkout@v4
@@ -52,12 +51,14 @@ jobs:
           $version = [string]$manifest.Package.Identity.Version
           if ($version -notmatch '^[1-9]\d*\.\d+\.\d+\.0$') { throw "Invalid Store package version: $version" }
 
-          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:STORE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:STORE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
           if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
             throw 'Could not create the temporary Store test signing certificate.'
           }
 
-          New-Item -ItemType Directory -Path $env:RELEASE_ROOT -Force | Out-Null
+          $releaseRoot = Join-Path $env:RUNNER_TEMP 'WinoStoreReleases'
+          New-Item -ItemType Directory -Path $releaseRoot -Force | Out-Null
+          "RELEASE_ROOT=$releaseRoot" >> $env:GITHUB_ENV
           "STORE_VERSION=$version" >> $env:GITHUB_ENV
           "STORE_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
           "STORE_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
@@ -67,7 +68,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          pwsh -NoProfile -File .\\scripts\\release\\windows\\build-releases.ps1 -NonInteractive -SkipTranslation -Store -Architectures x64 -StoreTestCertificateThumbprint $env:STORE_CERT_THUMBPRINT -OutputRoot $env:RELEASE_ROOT
+          pwsh -NoProfile -File .\scripts\release\windows\build-releases.ps1 -NonInteractive -SkipTranslation -Store -Architectures x64 -StoreTestCertificateThumbprint $env:STORE_CERT_THUMBPRINT -OutputRoot $env:RELEASE_ROOT
           if ($LASTEXITCODE -ne 0) { throw 'The official Store release build failed.' }
 
           $storeDirectory = Join-Path (Join-Path $env:RELEASE_ROOT $env:STORE_VERSION) 'Store'
@@ -118,7 +119,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Import-Certificate -FilePath $env:CERTIFICATE_PATH -CertStoreLocation 'Cert:\\CurrentUser\\TrustedPeople' | Out-Null
+          Import-Certificate -FilePath $env:CERTIFICATE_PATH -CertStoreLocation 'Cert:\CurrentUser\TrustedPeople' | Out-Null
           Add-AppxPackage -Path $env:BUNDLE_PATH -ErrorAction Stop
 
           $package = Get-AppxPackage -Name $env:STORE_PACKAGE_NAME |
@@ -164,12 +165,14 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          Get-AppxPackage -Name $env:STORE_PACKAGE_NAME -ErrorAction SilentlyContinue |
-            Where-Object { $_.Version -eq [version]$env:STORE_VERSION } |
-            Remove-AppxPackage -ErrorAction SilentlyContinue
+          if ($env:STORE_VERSION) {
+            Get-AppxPackage -Name $env:STORE_PACKAGE_NAME -ErrorAction SilentlyContinue |
+              Where-Object { $_.Version -eq [version]$env:STORE_VERSION } |
+              Remove-AppxPackage -ErrorAction SilentlyContinue
+          }
 
           if ($env:STORE_CERT_THUMBPRINT) {
-            foreach ($store in @('Cert:\\CurrentUser\\My', 'Cert:\\CurrentUser\\TrustedPeople')) {
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
               Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue |
                 Where-Object Thumbprint -eq $env:STORE_CERT_THUMBPRINT |
                 Remove-Item -Force -ErrorAction SilentlyContinue
