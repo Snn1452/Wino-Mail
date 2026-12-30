@@ -109,19 +109,6 @@
       <PackagingOutputs Remove="@(PackagingOutputs)"
                         Condition="'%(PackagingOutputs.Extension)' == '.pdb'" />
 
-      <!--
-        Wino.Services supplies the canonical application-root Models tree. Its transitive
-        reference through Wino.Platform.Windows also adds NLU and Magika content under a second
-        package path. Remove only those duplicate copies before _ComputeAppxPackagePayload
-        creates the PRI and MSIX payload; keep the application-root model files intact.
-      -->
-      <_WinoDuplicatePlatformAiModels Include="@(PackagingOutputs)"
-        Condition="$([System.String]::Copy('%(PackagingOutputs.TargetPath)').ToLowerInvariant().Contains('wino.platform.windows')) and $([System.String]::Copy('%(PackagingOutputs.TargetPath)').ToLowerInvariant().Contains('models')) and ($([System.String]::Copy('%(PackagingOutputs.TargetPath)').ToLowerInvariant().Contains('nlu')) or $([System.String]::Copy('%(PackagingOutputs.TargetPath)').ToLowerInvariant().Contains('magika')))" />
-      <PackagingOutputs Remove="@(_WinoDuplicatePlatformAiModels)" />
-      <Message Importance="high"
-               Text="Excluded duplicate Wino.Platform.Windows AI model payload before PRI generation: @(_WinoDuplicatePlatformAiModels->'%(TargetPath)', ', ')" />
-      <_WinoDuplicatePlatformAiModels Remove="@(_WinoDuplicatePlatformAiModels)" />
-
       <!-- .NET 10 does not surface the ILC executable in ResolvedFileToPublish for this WinUI app. -->
       <PackagingOutputs Include="$(_WinoNativeAotExecutable)" Condition="Exists('$(_WinoNativeAotExecutable)')">
         <TargetPath>$(TargetName).exe</TargetPath>

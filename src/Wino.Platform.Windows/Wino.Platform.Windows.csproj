@@ -21,23 +21,4 @@
     <ProjectReference Include="..\Wino.Services\Wino.Services.csproj" />
     <ProjectReference Include="..\Wino.NotificationHost.Contracts\Wino.NotificationHost.Contracts.csproj" />
   </ItemGroup>
-  <!--
-    Wino.AI content files are already supplied to the WinUI app by its direct Wino.Services
-    project reference. Wino.Platform.Windows references Wino.Services for APIs, but must not
-    forward the same model files a second time. Filter the transitive content while this project
-    returns its copy-to-output items, before the WinUI project builds its PRI.
-  -->
-  <Target Name="WinoExcludeTransitiveAiModels"
-          AfterTargets="_GetCopyToOutputDirectoryItemsFromTransitiveProjectReferences"
-          Condition="'$(MSBuildProjectName)' == 'Wino.Platform.Windows'">
-    <ItemGroup>
-      <_WinoDuplicateAiModelContent Include="@(_CopyToOutputDirectoryTransitiveItems)"
-        Condition="$([System.String]::Copy('%(_CopyToOutputDirectoryTransitiveItems.TargetPath)').ToLowerInvariant().Contains('models')) and ($([System.String]::Copy('%(_CopyToOutputDirectoryTransitiveItems.TargetPath)').ToLowerInvariant().Contains('nlu')) or $([System.String]::Copy('%(_CopyToOutputDirectoryTransitiveItems.TargetPath)').ToLowerInvariant().Contains('magika')))" />
-      <_CopyToOutputDirectoryTransitiveItems Remove="@(_WinoDuplicateAiModelContent)" />
-    </ItemGroup>
-    <Error Condition="'@(_WinoDuplicateAiModelContent)' == ''"
-           Text="Wino.Platform.Windows did not expose the expected transitive Wino.AI model content items." />
-    <Message Importance="high"
-             Text="Excluded duplicate Wino.AI model content before PRI generation: @(_WinoDuplicateAiModelContent->'%(TargetPath)', ', ')" />
-  </Target>
 </Project>

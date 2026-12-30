@@ -4,6 +4,25 @@
     <_WinoReleaseExportDir>$(WinoReleaseStagingRoot)\$(Platform)\</_WinoReleaseExportDir>
   </PropertyGroup>
 
+  <!--
+    Wino.Services supplies the canonical application-root Models tree. The same Wino.AI
+    content is also propagated through Wino.Platform.Windows, where it receives a second,
+    non-resolvable Wino.Platform.Windows/Models package path. Remove only those transitive
+    copies from the computed package payload while retaining the root models referenced by PRI.
+  -->
+  <Target Name="WinoExcludeTransitivePlatformModels"
+          AfterTargets="_ComputeAppxPackagePayload"
+          BeforeTargets="WinoExportReleasePayload"
+          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <_WinoDuplicatePlatformModelPayload Include="@(AppxPackagePayload)"
+        Condition="$([System.String]::Copy('%(AppxPackagePayload.TargetPath)').ToLowerInvariant().Contains('wino.platform.windows')) and $([System.String]::Copy('%(AppxPackagePayload.TargetPath)').ToLowerInvariant().Contains('models'))" />
+      <AppxPackagePayload Remove="@(_WinoDuplicatePlatformModelPayload)" />
+    </ItemGroup>
+    <Message Importance="high"
+             Text="Excluded duplicate Wino.Platform.Windows model payload items: @(_WinoDuplicatePlatformModelPayload->'%(TargetPath)', ', ')" />
+  </Target>
+
   <Target Name="WinoExportReleasePayload" AfterTargets="_ComputeAppxPackagePayload"
           Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
     <Error Condition="'@(AppxPackagePayload)' == ''" Text="The release package payload is empty." />
