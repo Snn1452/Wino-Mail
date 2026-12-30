@@ -1,0 +1,101 @@
+#requires -Version 7.0
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })]
+    [string]$BundlePath,
+    [Parameter(Mandatory)]
+    [string]$OutputPath,
+    [long]$MaximumBundleBytes = 300000000
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$bundlePathResolved = (Resolve-Path -LiteralPath $BundlePath).Path
+$bundleBytes = (Get-Item -LiteralPath $bundlePathResolved).Length
+$rows = [Collections.Generic.List[object]]::new()
+$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('Wino-Beta-Package-Inventory-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $tempRoot -Force
+
+try {
+    $bundle = [IO.Compression.ZipFile]::OpenRead($bundlePathResolved)
+    try {
+        $packages = @($bundle.Entries | Where-Object { $_.FullName -match '\.(msix|appx)$' })
+        if ($packages.Count -eq 0) {
+            throw 'The MSIXBundle contains no inner MSIX or APPX packages.'
+        }
+
+        foreach ($package in $packages) {
+            $innerPath = Join-Path $tempRoot ([guid]::NewGuid().ToString('N') + [IO.Path]::GetExtension($package.FullName))
+            $input = $package.Open()
+            try {
+                $output = [IO.File]::Open($innerPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try { $input.CopyTo($output) } finally { $output.Dispose() }
+            }
+            finally { $input.Dispose() }
+
+            $inner = [IO.Compression.ZipFile]::OpenRead($innerPath)
+            try {
+                foreach ($entry in $inner.Entries) {
+                    if ([string]::IsNullOrEmpty($entry.Name)) { continue }
+                    $normalized = $entry.FullName.Replace('\', '/')
+                    $category = if ($normalized -match '(^|/)BackgroundSyncHost/') { 'BackgroundSyncHost' } else { 'Application' }
+                    $rows.Add([pscustomobject]@{
+                        Package = $package.FullName
+                        Category = $category
+                        Path = $normalized
+                        SizeBytes = [long]$entry.Length
+                    })
+                }
+            }
+            finally { $inner.Dispose() }
+        }
+    }
+    finally { $bundle.Dispose() }
+
+    if ($rows.Count -eq 0) { throw 'The inner MSIX packages contain no file entries.' }
+    $outputDirectory = Split-Path -Parent $OutputPath
+    if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
+        $null = New-Item -ItemType Directory -Path $outputDirectory -Force
+    }
+    $rows | Sort-Object Package, Path | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Encoding utf8
+
+    $totalUncompressed = [long](($rows | Measure-Object -Property SizeBytes -Sum).Sum)
+    $hostRows = @($rows | Where-Object Category -eq 'BackgroundSyncHost')
+    $hostBytes = if ($hostRows.Count -gt 0) { [long](($hostRows | Measure-Object -Property SizeBytes -Sum).Sum) } else { 0L }
+    $summary = [Collections.Generic.List[string]]::new()
+    $summary.Add('## Beta package inventory')
+    $summary.Add('')
+    $summary.Add(('- MSIXBundle: **{0:N0} bytes** ({1:N2} MiB)' -f $bundleBytes, ($bundleBytes / 1MB)))
+    $summary.Add(('- Maximum permitted for publication: **{0:N0} bytes**' -f $MaximumBundleBytes))
+    $summary.Add(('- Uncompressed inner package files: **{0:N0} bytes** across {1:N0} files' -f $totalUncompressed, $rows.Count))
+    $summary.Add(('- BackgroundSyncHost files: **{0:N0} bytes** across {1:N0} files' -f $hostBytes, $hostRows.Count))
+    $summary.Add('')
+    $summary.Add('### Largest package files')
+    $summary.Add('')
+    $summary.Add('| Size (bytes) | Package | Path |')
+    $summary.Add('| ---: | --- | --- |')
+    foreach ($row in $rows | Sort-Object SizeBytes -Descending | Select-Object -First 40) {
+        $safePath = $row.Path.Replace('|', '\|')
+        $summary.Add(('| {0:N0} | {1} | {2} |' -f $row.SizeBytes, $row.Package, $safePath))
+    }
+    $summaryText = $summary -join [Environment]::NewLine
+    Write-Host $summaryText
+    if ($env:GITHUB_STEP_SUMMARY) {
+        Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summaryText
+    }
+
+    if ($bundleBytes -gt $MaximumBundleBytes) {
+        throw "Beta bundle is $bundleBytes bytes, exceeding the $MaximumBundleBytes byte publication limit. Inventory: $OutputPath"
+    }
+
+    Write-Host "Beta bundle size is within the publication limit: $bundleBytes bytes."
+}
+finally {
+    if (Test-Path -LiteralPath $tempRoot -PathType Container) {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force
+    }
+}

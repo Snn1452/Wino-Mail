@@ -124,6 +124,9 @@ jobs:
           "bundle=$((Resolve-Path -LiteralPath $bundle).Path)" >> $env:GITHUB_OUTPUT
           "certificate=$((Resolve-Path -LiteralPath $certificate).Path)" >> $env:GITHUB_OUTPUT
           "metadata=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'artifact-metadata.json')" >> $env:GITHUB_OUTPUT
+          "inventory=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'package-content-inventory.csv')" >> $env:GITHUB_OUTPUT
+          pwsh -NoProfile -File .\tests\scripts\Write-BetaPackageInventory.ps1 -BundlePath $bundle -OutputPath (Join-Path $releaseDirectory 'package-content-inventory.csv') -MaximumBundleBytes 300000000
+          if ($LASTEXITCODE -ne 0) { throw 'Beta MSIXBundle exceeds the safe publication size or package inventory failed.' }
 
       - name: Install Beta test package and verify runtime ownership handoff
         shell: pwsh
@@ -146,12 +149,23 @@ jobs:
             PackageVersion = $env:PACKAGE_VERSION
             BundleFile = [IO.Path]::GetFileName($env:BUNDLE_PATH)
             BundleSha256 = (Get-FileHash -LiteralPath $env:BUNDLE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+            BundleSizeBytes = (Get-Item -LiteralPath $env:BUNDLE_PATH).Length
+            MaximumBundleBytes = 300000000
             TestCertificateFile = [IO.Path]::GetFileName($env:CERTIFICATE_PATH)
             TestCertificateThumbprint = $env:CERT_THUMBPRINT
             TestCertificateSha256 = (Get-FileHash -LiteralPath $env:CERTIFICATE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
           }
           $metadataPath = Join-Path $env:BETA_RELEASE_DIR 'artifact-metadata.json'
           $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $metadataPath -Encoding utf8
+
+      - name: Upload Beta package inventory, including rejected oversized builds
+        if: always() && steps.build-beta.outputs.inventory != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Beta-package-content-inventory
+          path: \${{ steps.build-beta.outputs.inventory }}
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Upload the exact tested Beta bundle
         uses: actions/upload-artifact@v4
@@ -161,6 +175,7 @@ jobs:
             ${{ steps.build-beta.outputs.bundle }}
             ${{ steps.build-beta.outputs.certificate }}
             ${{ steps.build-beta.outputs.metadata }}
+            ${{ steps.build-beta.outputs.inventory }}
           if-no-files-found: error
           retention-days: 14
 
@@ -240,6 +255,10 @@ jobs:
               [string]$metadata.BundleFile -cne $bundle.Name -or
               [string]$metadata.TestCertificateFile -cne $certificate.Name) {
             throw 'The downloaded artifact provenance does not match this verified workflow run.'
+          }
+          $bundleSizeBytes = (Get-Item -LiteralPath $bundle.FullName).Length
+          if ($bundleSizeBytes -gt 300000000 -or [long]$metadata.BundleSizeBytes -ne $bundleSizeBytes -or [long]$metadata.MaximumBundleBytes -ne 300000000) {
+            throw "Refusing to publish Beta bundle: size is $bundleSizeBytes bytes and the publication limit is 300000000 bytes."
           }
           $bundleHash = (Get-FileHash -LiteralPath $bundle.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $certificateHash = (Get-FileHash -LiteralPath $certificate.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
