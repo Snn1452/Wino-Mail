@@ -133,7 +133,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Beta-Release-Symbols
-          path: ${{ runner.temp }}/Wino Beta Test Releases/*/Beta/Symbols
+          path: |
+            ${{ runner.temp }}/Wino Beta Test Releases/*/Symbols
+            ${{ runner.temp }}/Wino Beta Test Releases/.staging/*/exports/x64/symbols
           if-no-files-found: warn
           retention-days: 14
 
