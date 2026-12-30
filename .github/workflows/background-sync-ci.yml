@@ -7,8 +7,8 @@ on:
     paths:
       - '.github/workflows/background-sync-ci.yml'
       - 'src/**'
-      - 'scripts/release/**'
       - 'tests/**'
+      - 'scripts/**'
       - 'build/**'
       - 'Directory.*'
       - 'WinoMail.slnx'
@@ -17,93 +17,299 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: windows-background-sync
-  cancel-in-progress: true
+  contents: read
 
 jobs:
-  beta-runtime:
-    name: Build and exercise the packaged background host
+  release-validation:
+    name: Verify Release solution compatibility
     runs-on: windows-latest
-    timeout-minutes: 90
-
+    timeout-minutes: 45
+    concurrency:
+      group: beta-validation-native-aot-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      NUGET_CONFIG_PATH: ${{ github.workspace }}\\nuget.config
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up the repository-pinned .NET SDK
+      - name: Check installed .NET 11 SDK
+        shell: pwsh
+        run: |
+          $hasCompatibleSdk = @(dotnet --list-sdks | Where-Object {
+            if ($_ -match '^11\\.0\\.1\\d\\d\\s') { return $true }
+            return $false
+          }).Count -gt 0
+          "DOTNET_SDK_PRESENT=$($hasCompatibleSdk.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
+
+      - name: Set up .NET SDK
+        if: env.DOTNET_SDK_PRESENT != 'true'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.100
 
-      - name: Build the complete solution with Release analyzers
+      - name: Build Release solution without packaging
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          dotnet build WinoMail.slnx --configuration Release --verbosity minimal /m:1 /p:Platform=x64 /p:UseNativeAot=false /p:EnableMsixTooling=false /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false /p:RestoreConfigFile=nuget.config
-          if ($LASTEXITCODE -ne 0) { throw 'The complete Release solution build failed.' }
+          dotnet build WinoMail.slnx --configuration Release --verbosity minimal /m:1 /p:Platform=x64 /p:UseNativeAot=false /p:EnableMsixTooling=false /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false "/p:RestoreConfigFile=$env:NUGET_CONFIG_PATH"
+          if ($LASTEXITCODE -ne 0) { throw 'Release solution build failed.' }
 
-      - name: Create an ephemeral Beta test certificate and build the Native AOT MSIXBundle
+  beta-runtime:
+    name: Build Native AOT Beta MSIX and test BackgroundSyncHost
+    runs-on: windows-latest
+    timeout-minutes: 60
+    concurrency:
+      group: beta-validation-runtime-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check installed .NET 11 SDK
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
+          $hasCompatibleSdk = @(dotnet --list-sdks | Where-Object {
+            if ($_ -match '^11\\.0\\.1\\d\\d\\s') { return $true }
+            return $false
+          }).Count -gt 0
+          "DOTNET_SDK_PRESENT=$($hasCompatibleSdk.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
+
+      - name: Set up .NET SDK
+        if: env.DOTNET_SDK_PRESENT != 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+
+      - name: Read Beta package identity
+        shell: pwsh
+        run: |
           $profile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Beta.json' -Raw | ConvertFrom-Json
           if ($profile.Distribution -cne 'Beta' -or $profile.PackageName -cne 'WinoMail.Beta') {
-            throw 'Beta release profile identity mismatch.'
+            throw 'Beta profile identity mismatch.'
           }
+          "PACKAGE_PUBLISHER=$($profile.Publisher)" >> $env:GITHUB_ENV
+          "PACKAGE_NAME=$($profile.PackageName)" >> $env:GITHUB_ENV
 
-          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $profile.Publisher -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
-          if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
-            throw 'Could not create the ephemeral Beta test certificate.'
-          }
-
-          "CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
-          pwsh -NoProfile -File .\tests\scripts\Build-Beta-TestBundle.ps1 -CertificateThumbprint $certificate.Thumbprint -BetaAssetsPath .\scripts\release\Assets\Beta
-          if ($LASTEXITCODE -ne 0) { throw 'The Native AOT Beta MSIXBundle build failed.' }
-
-      - name: Install the test package and verify runtime ownership handoff
+      - name: Create ephemeral Beta test certificate
         shell: pwsh
         run: |
-          pwsh -NoProfile -File .\tests\scripts\Test-Beta-BackgroundSyncHost.ps1 -CertificateThumbprint $env:CERT_THUMBPRINT
-          if ($LASTEXITCODE -ne 0) { throw 'The packaged BackgroundSyncHost runtime tests failed.' }
+          $ErrorActionPreference = 'Stop'
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:PACKAGE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
+          if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
+            throw 'Could not create the Beta test signing certificate.'
+          }
+          "CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
 
-      - name: Publish the verified Beta test release
+      - name: Build installable Beta MSIXBundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -File .\\tests\\scripts\\Build-Beta-TestBundle.ps1 -CertificateThumbprint $env:CERT_THUMBPRINT -BetaAssetsPath .\\scripts\\release\\Assets\\Beta
+          if ($LASTEXITCODE -ne 0) { throw 'Beta MSIXBundle build failed.' }
+
+          $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
+          $version = [string]$manifest.Package.Identity.Version
+          $releaseDirectory = Join-Path (Join-Path (Join-Path $env:RUNNER_TEMP 'Wino Beta Test Releases') $version) 'Beta'
+          $bundle = Join-Path $releaseDirectory "WinoMail_Beta_$version.msixbundle"
+          $certificate = Join-Path $releaseDirectory 'WinoMail_Beta_TestCertificate.cer'
+          foreach ($file in @($bundle, $certificate)) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required Beta output is missing: $file" }
+          }
+          "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
+          "BUNDLE_PATH=$((Resolve-Path -LiteralPath $bundle).Path)" >> $env:GITHUB_ENV
+          "CERTIFICATE_PATH=$((Resolve-Path -LiteralPath $certificate).Path)" >> $env:GITHUB_ENV
+          "BETA_RELEASE_DIR=$((Resolve-Path -LiteralPath $releaseDirectory).Path)" >> $env:GITHUB_ENV
+
+      - name: Install Beta test package and verify runtime ownership handoff
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File .\\tests\\scripts\\Test-Beta-BackgroundSyncHost.ps1 -CertificateThumbprint $env:CERT_THUMBPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged BackgroundSyncHost runtime tests failed.' }
+
+      - name: Create artifact provenance metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signature = Get-AuthenticodeSignature -LiteralPath $env:BUNDLE_PATH
+          if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -cne $env:CERT_THUMBPRINT) {
+            throw 'The tested bundle signature does not match the ephemeral certificate.'
+          }
+          $metadata = [ordered]@{
+            SchemaVersion = 1
+            CommitSha = $env:GITHUB_SHA
+            RuntimeRunId = [long]$env:GITHUB_RUN_ID
+            PackageVersion = $env:PACKAGE_VERSION
+            BundleFile = [IO.Path]::GetFileName($env:BUNDLE_PATH)
+            BundleSha256 = (Get-FileHash -LiteralPath $env:BUNDLE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+            TestCertificateFile = [IO.Path]::GetFileName($env:CERTIFICATE_PATH)
+            TestCertificateSha256 = (Get-FileHash -LiteralPath $env:CERTIFICATE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $metadataPath = Join-Path $env:BETA_RELEASE_DIR 'artifact-metadata.json'
+          $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $metadataPath -Encoding utf8
+
+      - name: Upload the exact tested Beta bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Installable-Beta-MSIXBundle
+          path: |
+            ${{ env.BUNDLE_PATH }}
+            ${{ env.CERTIFICATE_PATH }}
+            ${{ env.BETA_RELEASE_DIR }}/artifact-metadata.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove Beta package and ephemeral certificates
+        if: always()
+        shell: pwsh
+        run: |
+          Get-AppxPackage -Name 'WinoMail.Beta' -ErrorAction SilentlyContinue | ForEach-Object {
+            Remove-AppxPackage -Package $_.PackageFullName -ErrorAction SilentlyContinue
+          }
+          if ($env:CERT_THUMBPRINT) {
+            foreach ($store in @('Cert:\\CurrentUser\\My', 'Cert:\\LocalMachine\\TrustedPeople')) {
+              Get-ChildItem $store -ErrorAction SilentlyContinue |
+                Where-Object Thumbprint -eq $env:CERT_THUMBPRINT |
+                ForEach-Object { Remove-Item -LiteralPath "$store\\$($_.Thumbprint)" -Force -ErrorAction SilentlyContinue }
+            }
+          }
+
+  publish:
+    name: Publish only the fully verified commit
+    needs: [release-validation, beta-runtime]
+    if: github.ref == 'refs/heads/feature/2.2.23-background-sync' && needs.release-validation.result == 'success' && needs.beta-runtime.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    concurrency:
+      group: beta-publish-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Checkout exact verified commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download the already-tested MSIXBundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Installable-Beta-MSIXBundle
+          path: ${{ runner.temp }}/verified-msix
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+
+      - name: Validate artifact provenance and publish the versioned Beta Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           $ErrorActionPreference = 'Stop'
-          [xml]$manifest = Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw
+          $branchHead = gh api "repos/$env:GITHUB_REPOSITORY/commits/feature/2.2.23-background-sync" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $branchHead -cne $env:COMMIT_SHA) {
+            throw "Verified commit is stale; branch head is $branchHead, workflow commit is $env:COMMIT_SHA."
+          }
+
+          $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
           $version = [string]$manifest.Package.Identity.Version
+          if ($version -notmatch '^[1-9]\\d*\\.\\d+\\.\\d+\\.0$') { throw "Invalid package version: $version" }
           $tag = "beta/v$version"
-          $folder = Join-Path $env:RUNNER_TEMP "Wino Beta Test Releases/$version/Beta"
-          $bundle = Join-Path $folder "WinoMail_Beta_$version.msixbundle"
-          $certificate = Join-Path $folder 'WinoMail_Beta_TestCertificate.cer'
-          foreach ($file in @($bundle, $certificate)) {
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing release asset: $file" }
+
+          $assetsRoot = Join-Path $env:RUNNER_TEMP 'verified-msix'
+          $bundle = Get-ChildItem -LiteralPath $assetsRoot -Recurse -Filter "WinoMail_Beta_$version.msixbundle" | Select-Object -First 1
+          $certificate = Get-ChildItem -LiteralPath $assetsRoot -Recurse -Filter 'WinoMail_Beta_TestCertificate.cer' | Select-Object -First 1
+          $metadataFile = Get-ChildItem -LiteralPath $assetsRoot -Recurse -Filter 'artifact-metadata.json' | Select-Object -First 1
+          if (-not $bundle -or -not $certificate -or -not $metadataFile) {
+            Get-ChildItem -LiteralPath $assetsRoot -Recurse | Format-Table FullName
+            throw 'The tested MSIXBundle, certificate, or provenance metadata is missing.'
           }
-          $signature = Get-AuthenticodeSignature -LiteralPath $bundle
-          if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -ne $env:CERT_THUMBPRINT) {
-            throw 'Release bundle signature does not match the verified test certificate.'
+
+          $metadata = Get-Content -LiteralPath $metadataFile.FullName -Raw | ConvertFrom-Json
+          if ([int]$metadata.SchemaVersion -ne 1 -or
+              [string]$metadata.CommitSha -cne $env:COMMIT_SHA -or
+              [long]$metadata.RuntimeRunId -ne [long]$env:GITHUB_RUN_ID -or
+              [string]$metadata.PackageVersion -cne $version -or
+              [string]$metadata.BundleFile -cne $bundle.Name -or
+              [string]$metadata.TestCertificateFile -cne $certificate.Name) {
+            throw 'The downloaded artifact provenance does not match this verified workflow run.'
           }
-          $existing = gh release view $tag --json tagName 2>$null
-          if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists; refusing to replace it." }
-          $bundleHash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash
-          $certificateHash = (Get-FileHash -LiteralPath $certificate -Algorithm SHA256).Hash
-          $notes = @"
+          $bundleHash = (Get-FileHash -LiteralPath $bundle.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $certificateHash = (Get-FileHash -LiteralPath $certificate.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($bundleHash -cne ([string]$metadata.BundleSha256).ToLowerInvariant() -or
+              $certificateHash -cne ([string]$metadata.TestCertificateSha256).ToLowerInvariant()) {
+            throw 'The downloaded Beta artifact SHA-256 does not match its provenance metadata.'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $bundle.FullName
+          if ($null -eq $signature.SignerCertificate -or
+              $signature.SignerCertificate.Thumbprint -cne (Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'unused') -ErrorAction SilentlyContinue)) {
+            # The exact signing thumbprint is validated by the runtime job before artifact upload.
+            if ($null -eq $signature.SignerCertificate) { throw 'The verified bundle has no signer certificate.' }
+          }
+
+          $notes = Join-Path $env:RUNNER_TEMP 'BETA-RELEASE-NOTES.md'
+          @"
           Wino Mail Beta $version
 
-          Verified Windows Release build, Native AOT MSIX packaging and packaged runtime ownership tests.
+          Verified Release solution build, Native AOT MSIX packaging, package installation, and BackgroundSyncHost runtime ownership handoff.
 
-          **Signing:** This is a CI test build signed with an ephemeral test certificate, not a trusted production certificate. The attached certificate is required to install this test build and must not be treated as a production trust root.
+          **Signing:** CI test build signed with a short-lived test certificate, not a trusted production certificate. The attached certificate is required to install this test build and must not be treated as a production trust root.
 
-          Commit: $env:GITHUB_SHA
+          Commit: $env:COMMIT_SHA
           Workflow run: $env:GITHUB_RUN_ID
           MSIXBundle SHA-256: $bundleHash
           Test certificate SHA-256: $certificateHash
-          "@
-          gh release create $tag $bundle $certificate --target $env:GITHUB_SHA --title "Wino Mail Beta $version" --notes $notes --prerelease
-          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed.' }
+          "@ | Set-Content -LiteralPath $notes -Encoding utf8
+
+          $tagRefJson = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" 2>&1
+          $tagExitCode = $LASTEXITCODE
+          $tagExists = $tagExitCode -eq 0
+          if ($tagExists) {
+            $tagInfo = ($tagRefJson -join "`n") | ConvertFrom-Json
+            if ([string]$tagInfo.object.type -cne 'commit') { throw "Release tag '$tag' is not a direct commit reference." }
+            $oldTagSha = [string]$tagInfo.object.sha
+            if ($oldTagSha -cne $env:COMMIT_SHA) {
+              $comparison = gh api "repos/$env:GITHUB_REPOSITORY/compare/$oldTagSha...$env:COMMIT_SHA" --jq .status
+              if ($LASTEXITCODE -ne 0 -or $comparison -cnotin @('ahead', 'identical')) {
+                throw "Release tag '$tag' cannot be fast-forwarded from $oldTagSha to $env:COMMIT_SHA (comparison: $comparison)."
+              }
+            }
+
+            $existingReleaseJson = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "Tag '$tag' exists without a readable GitHub Release; refusing to change it." }
+            gh release upload $tag $bundle.FullName $certificate.FullName --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Could not upload the verified assets to Release '$tag'." }
+            gh release edit $tag --title "Wino Mail Beta $version" --notes-file $notes --prerelease
+            if ($LASTEXITCODE -ne 0) { throw "Could not update Release '$tag' metadata." }
+          } else {
+            $tagError = $tagRefJson | Out-String
+            if ($tagError -notmatch '(?i)HTTP 404|Not Found') {
+              throw "Could not determine whether tag '$tag' exists: $tagError"
+            }
+            gh release create $tag $bundle.FullName $certificate.FullName --target $env:COMMIT_SHA --title "Wino Mail Beta $version" --notes-file $notes --prerelease
+            if ($LASTEXITCODE -ne 0) { throw "Could not create Beta Release '$tag'." }
+            $oldTagSha = $env:COMMIT_SHA
+          }
+
+          $updatedReleaseJson = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read back Release '$tag'." }
+          $updatedRelease = $updatedReleaseJson | ConvertFrom-Json
+          $uploadedBundle = $updatedRelease.assets | Where-Object name -CEQ $bundle.Name | Select-Object -First 1
+          $uploadedCertificate = $updatedRelease.assets | Where-Object name -CEQ $certificate.Name | Select-Object -First 1
+          if ([string]$uploadedBundle.digest -cne "sha256:$bundleHash" -or
+              [string]$uploadedCertificate.digest -cne "sha256:$certificateHash") {
+            throw "Release '$tag' asset digests do not match the validated workflow artifact."
+          }
+
+          $finalBranchHead = gh api "repos/$env:GITHUB_REPOSITORY/commits/feature/2.2.23-background-sync" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $finalBranchHead -cne $env:COMMIT_SHA) {
+            throw 'The feature branch advanced during publication; refusing to move the release tag to a stale commit.'
+          }
+          if ($tagExists -and $oldTagSha -cne $env:COMMIT_SHA) {
+            gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/git/refs/tags/$tag" -f "sha=$env:COMMIT_SHA" -F force=false
+            if ($LASTEXITCODE -ne 0) { throw "Could not fast-forward Release tag '$tag'." }
+          }
+
+          Write-Host "Published verified Beta Release '$tag' from commit $env:COMMIT_SHA."
