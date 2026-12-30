@@ -37,7 +37,7 @@ jobs:
         shell: pwsh
         run: |
           $hasCompatibleSdk = @(dotnet --list-sdks | Where-Object {
-            if ($_ -match '^11\\.0\\.1\\d\\d\\s') { return $true }
+            if ($_ -match '^11\.0\.1\d\d\s') { return $true }
             return $false
           }).Count -gt 0
           "DOTNET_SDK_PRESENT=$($hasCompatibleSdk.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
@@ -70,7 +70,7 @@ jobs:
         shell: pwsh
         run: |
           $hasCompatibleSdk = @(dotnet --list-sdks | Where-Object {
-            if ($_ -match '^11\\.0\\.1\\d\\d\\s') { return $true }
+            if ($_ -match '^11\.0\.1\d\d\s') { return $true }
             return $false
           }).Count -gt 0
           "DOTNET_SDK_PRESENT=$($hasCompatibleSdk.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
@@ -95,13 +95,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:PACKAGE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:PACKAGE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
           if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
             throw 'Could not create the Beta test signing certificate.'
           }
           "CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
 
       - name: Build installable Beta MSIXBundle
+        id: build-beta
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -120,6 +121,9 @@ jobs:
           "BUNDLE_PATH=$((Resolve-Path -LiteralPath $bundle).Path)" >> $env:GITHUB_ENV
           "CERTIFICATE_PATH=$((Resolve-Path -LiteralPath $certificate).Path)" >> $env:GITHUB_ENV
           "BETA_RELEASE_DIR=$((Resolve-Path -LiteralPath $releaseDirectory).Path)" >> $env:GITHUB_ENV
+          "bundle=$((Resolve-Path -LiteralPath $bundle).Path)" >> $env:GITHUB_OUTPUT
+          "certificate=$((Resolve-Path -LiteralPath $certificate).Path)" >> $env:GITHUB_OUTPUT
+          "metadata=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'artifact-metadata.json')" >> $env:GITHUB_OUTPUT
 
       - name: Install Beta test package and verify runtime ownership handoff
         shell: pwsh
@@ -143,6 +147,7 @@ jobs:
             BundleFile = [IO.Path]::GetFileName($env:BUNDLE_PATH)
             BundleSha256 = (Get-FileHash -LiteralPath $env:BUNDLE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
             TestCertificateFile = [IO.Path]::GetFileName($env:CERTIFICATE_PATH)
+            TestCertificateThumbprint = $env:CERT_THUMBPRINT
             TestCertificateSha256 = (Get-FileHash -LiteralPath $env:CERTIFICATE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
           }
           $metadataPath = Join-Path $env:BETA_RELEASE_DIR 'artifact-metadata.json'
@@ -153,9 +158,9 @@ jobs:
         with:
           name: Installable-Beta-MSIXBundle
           path: |
-            ${{ env.BUNDLE_PATH }}
-            ${{ env.CERTIFICATE_PATH }}
-            ${{ env.BETA_RELEASE_DIR }}/artifact-metadata.json
+            ${{ steps.build-beta.outputs.bundle }}
+            ${{ steps.build-beta.outputs.certificate }}
+            ${{ steps.build-beta.outputs.metadata }}
           if-no-files-found: error
           retention-days: 14
 
@@ -167,10 +172,10 @@ jobs:
             Remove-AppxPackage -Package $_.PackageFullName -ErrorAction SilentlyContinue
           }
           if ($env:CERT_THUMBPRINT) {
-            foreach ($store in @('Cert:\\CurrentUser\\My', 'Cert:\\LocalMachine\\TrustedPeople')) {
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\LocalMachine\TrustedPeople')) {
               Get-ChildItem $store -ErrorAction SilentlyContinue |
                 Where-Object Thumbprint -eq $env:CERT_THUMBPRINT |
-                ForEach-Object { Remove-Item -LiteralPath "$store\\$($_.Thumbprint)" -Force -ErrorAction SilentlyContinue }
+                ForEach-Object { Remove-Item -LiteralPath "$store\$($_.Thumbprint)" -Force -ErrorAction SilentlyContinue }
             }
           }
 
@@ -215,7 +220,7 @@ jobs:
 
           $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
           $version = [string]$manifest.Package.Identity.Version
-          if ($version -notmatch '^[1-9]\\d*\\.\\d+\\.\\d+\\.0$') { throw "Invalid package version: $version" }
+          if ($version -notmatch '^[1-9]\d*\.\d+\.\d+\.0$') { throw "Invalid package version: $version" }
           $tag = "beta/v$version"
 
           $assetsRoot = Join-Path $env:RUNNER_TEMP 'verified-msix'
@@ -244,9 +249,8 @@ jobs:
           }
           $signature = Get-AuthenticodeSignature -LiteralPath $bundle.FullName
           if ($null -eq $signature.SignerCertificate -or
-              $signature.SignerCertificate.Thumbprint -cne (Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'unused') -ErrorAction SilentlyContinue)) {
-            # The exact signing thumbprint is validated by the runtime job before artifact upload.
-            if ($null -eq $signature.SignerCertificate) { throw 'The verified bundle has no signer certificate.' }
+              $signature.SignerCertificate.Thumbprint -cne [string]$metadata.TestCertificateThumbprint) {
+            throw 'The verified bundle signer does not match its provenance certificate thumbprint.'
           }
 
           $notes = Join-Path $env:RUNNER_TEMP 'BETA-RELEASE-NOTES.md'
