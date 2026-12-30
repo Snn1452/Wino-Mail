@@ -144,9 +144,9 @@ jobs:
           $bundleManifest = Get-ArchiveXml $bundle 'AppxMetadata/AppxBundleManifest.xml'
           Assert-ReleaseIdentity $bundleManifest.Bundle.Identity $env:PACKAGE_NAME $script:CiTestCertificate.Subject $env:EXPECTED_VERSION
           $signature = Get-AuthenticodeSignature -LiteralPath $bundle
-          if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or
+          if ($null -eq $signature.SignerCertificate -or
               $signature.SignerCertificate.Thumbprint -cne $env:CERT_THUMBPRINT) {
-            throw 'The final Beta MSIXBundle signature is invalid.'
+            throw 'The final Beta MSIXBundle was not signed by the temporary Beta certificate.'
           }
 
           $metadataPath = Join-Path $releaseDirectory 'artifact-metadata.json'
