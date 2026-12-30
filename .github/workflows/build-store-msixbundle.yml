@@ -1,0 +1,177 @@
+name: Build installable Store MSIXBundle
+
+on:
+  push:
+    branches:
+      - feature/background-sync-upstream-main
+    paths:
+      - '.github/workflows/build-store-msixbundle.yml'
+      - 'src/**'
+      - 'build/**'
+      - 'scripts/release/windows/**'
+      - 'Directory.*'
+      - 'global.json'
+      - 'nuget.config'
+      - 'WinoMail.slnx'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-store-msixbundle:
+    name: Build and install-test Store Preview x64 bundle
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      STORE_PACKAGE_NAME: 58272BurakKSE.WinoMailPreview
+      STORE_PUBLISHER: CN=51FBDAF3-E212-4149-89A2-A2636B3BC911
+      RELEASE_ROOT: ${{ runner.temp }}\\WinoStoreReleases
+    steps:
+      - name: Check out the exact source commit
+        uses: actions/checkout@v4
+
+      - name: Set up the repository-pinned .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+
+      - name: Validate Store identity and create a temporary test certificate
+        id: certificate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
+          $profile = Get-Content -LiteralPath 'src/Wino.Mail.WinUI/release-profile.json' -Raw | ConvertFrom-Json
+          if ([string]$manifest.Package.Identity.Name -cne $env:STORE_PACKAGE_NAME -or
+              [string]$manifest.Package.Identity.Publisher -cne $env:STORE_PUBLISHER -or
+              [string]$profile.PackageName -cne $env:STORE_PACKAGE_NAME -or
+              [string]$profile.Publisher -cne $env:STORE_PUBLISHER) {
+            throw 'The source manifest and Store release profile do not have the expected Preview identity.'
+          }
+          $version = [string]$manifest.Package.Identity.Version
+          if ($version -notmatch '^[1-9]\d*\.\d+\.\d+\.0$') { throw "Invalid Store package version: $version" }
+
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:STORE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\\CurrentUser\\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
+          if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
+            throw 'Could not create the temporary Store test signing certificate.'
+          }
+
+          New-Item -ItemType Directory -Path $env:RELEASE_ROOT -Force | Out-Null
+          "STORE_VERSION=$version" >> $env:GITHUB_ENV
+          "STORE_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+          "STORE_CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
+          Write-Host "Building $env:STORE_PACKAGE_NAME version $version for x64."
+
+      - name: Build, package, verify and locally sign the Store MSIXBundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -File .\\scripts\\release\\windows\\build-releases.ps1 -NonInteractive -SkipTranslation -Store -Architectures x64 -StoreTestCertificateThumbprint $env:STORE_CERT_THUMBPRINT -OutputRoot $env:RELEASE_ROOT
+          if ($LASTEXITCODE -ne 0) { throw 'The official Store release build failed.' }
+
+          $storeDirectory = Join-Path (Join-Path $env:RELEASE_ROOT $env:STORE_VERSION) 'Store'
+          $bundle = Join-Path $storeDirectory "WinoMail_Store_$env:STORE_VERSION.msixbundle"
+          $certificate = Join-Path $storeDirectory 'WinoMail_Store_TestCertificate.cer'
+          foreach ($file in @($bundle, $certificate)) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "The required installable Store output is missing: $file"
+            }
+          }
+
+          $signature = Get-AuthenticodeSignature -LiteralPath $bundle
+          if ($signature.Status -ne 'Valid' -or
+              $null -eq $signature.SignerCertificate -or
+              $signature.SignerCertificate.Thumbprint -cne $env:STORE_CERT_THUMBPRINT) {
+            throw 'The Store MSIXBundle signature does not match the temporary test certificate.'
+          }
+
+          $bundleHash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
+          $certificateHash = (Get-FileHash -LiteralPath $certificate -Algorithm SHA256).Hash.ToLowerInvariant()
+          $metadata = [ordered]@{
+            SchemaVersion = 1
+            Repository = $env:GITHUB_REPOSITORY
+            CommitSha = $env:GITHUB_SHA
+            WorkflowRunId = [long]$env:GITHUB_RUN_ID
+            PackageName = $env:STORE_PACKAGE_NAME
+            Publisher = $env:STORE_PUBLISHER
+            PackageVersion = $env:STORE_VERSION
+            Architecture = 'x64'
+            BundleFile = [IO.Path]::GetFileName($bundle)
+            BundleSizeBytes = (Get-Item -LiteralPath $bundle).Length
+            BundleSha256 = $bundleHash
+            CertificateFile = [IO.Path]::GetFileName($certificate)
+            CertificateThumbprint = $env:STORE_CERT_THUMBPRINT
+            CertificateSha256 = $certificateHash
+            SignatureStatus = [string]$signature.Status
+          }
+          $metadataPath = Join-Path $storeDirectory 'artifact-metadata.json'
+          $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $metadataPath -Encoding utf8
+
+          "BUNDLE_PATH=$bundle" >> $env:GITHUB_ENV
+          "CERTIFICATE_PATH=$certificate" >> $env:GITHUB_ENV
+          "METADATA_PATH=$metadataPath" >> $env:GITHUB_ENV
+          Write-Host "Bundle size: $((Get-Item -LiteralPath $bundle).Length) bytes"
+          Write-Host "Bundle SHA-256: $bundleHash"
+
+      - name: Install the exact signed Store bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Certificate -FilePath $env:CERTIFICATE_PATH -CertStoreLocation 'Cert:\\CurrentUser\\TrustedPeople' | Out-Null
+          Add-AppxPackage -Path $env:BUNDLE_PATH -ErrorAction Stop
+
+          $package = Get-AppxPackage -Name $env:STORE_PACKAGE_NAME |
+            Where-Object { $_.Version -eq [version]$env:STORE_VERSION } |
+            Select-Object -First 1
+          if ($null -eq $package) {
+            throw 'Windows did not register the installed Store Preview package.'
+          }
+          if ([string]$package.Architecture -cne 'X64') {
+            throw "Installed package architecture is $($package.Architecture), expected X64."
+          }
+          $installedManifest = Get-AppxPackageManifest -Package $package
+          if ([string]$installedManifest.Package.Identity.Name -cne $env:STORE_PACKAGE_NAME -or
+              [string]$installedManifest.Package.Identity.Publisher -cne $env:STORE_PUBLISHER -or
+              [string]$installedManifest.Package.Identity.Version -cne $env:STORE_VERSION) {
+            throw 'Installed package identity differs from the expected Store Preview identity.'
+          }
+          Write-Host "Windows installed $($package.PackageFullName) successfully."
+
+      - name: Upload the installable Store MSIXBundle and its test certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinoMailPreview-Store-MSIXBundle-x64
+          path: |
+            ${{ env.BUNDLE_PATH }}
+            ${{ env.CERTIFICATE_PATH }}
+            ${{ env.METADATA_PATH }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload build diagnostics if the package build or install test fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinoMailPreview-Store-build-diagnostics
+          path: |
+            ${{ runner.temp }}/WinoStoreReleases/.staging/**/logs/**
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Remove the test package and temporary certificates
+        if: always()
+        shell: pwsh
+        run: |
+          Get-AppxPackage -Name $env:STORE_PACKAGE_NAME -ErrorAction SilentlyContinue |
+            Where-Object { $_.Version -eq [version]$env:STORE_VERSION } |
+            Remove-AppxPackage -ErrorAction SilentlyContinue
+
+          if ($env:STORE_CERT_THUMBPRINT) {
+            foreach ($store in @('Cert:\\CurrentUser\\My', 'Cert:\\CurrentUser\\TrustedPeople')) {
+              Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue |
+                Where-Object Thumbprint -eq $env:STORE_CERT_THUMBPRINT |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            }
+          }
