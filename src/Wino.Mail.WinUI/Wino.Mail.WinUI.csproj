@@ -44,6 +44,11 @@
 	<WidgetHostPublishRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Platform)', '$(Configuration)', 'WidgetHosts'))</WidgetHostPublishRoot>
 	<WidgetHostOutput Condition="'$(WinoIsReleaseBuild)' != 'true'">$(MSBuildProjectDirectory)\..\Wino.WidgetHost\$(NotificationHostBuildSuffix)</WidgetHostOutput>
 	<WidgetHostOutput Condition="'$(WinoIsReleaseBuild)' == 'true'">$(WidgetHostPublishRoot)</WidgetHostOutput>
+    <BackgroundSyncHostBuildSuffix>bin\$(Platform)\$(Configuration)\net11.0-windows10.0.26100.0\$(RuntimeIdentifier)\</BackgroundSyncHostBuildSuffix>
+    <BackgroundSyncHostBuildOutput>$(MSBuildProjectDirectory)\..\Wino.Mail.BackgroundSyncHost\$(BackgroundSyncHostBuildSuffix)</BackgroundSyncHostBuildOutput>
+    <BackgroundSyncHostPublishRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Platform)', '$(Configuration)', 'BackgroundSyncHosts'))</BackgroundSyncHostPublishRoot>
+    <BackgroundSyncHostOutput Condition="'$(WinoIsReleaseBuild)' != 'true'">$(BackgroundSyncHostBuildOutput)</BackgroundSyncHostOutput>
+    <BackgroundSyncHostOutput Condition="'$(WinoIsReleaseBuild)' == 'true'">$(BackgroundSyncHostPublishRoot)</BackgroundSyncHostOutput>
 </PropertyGroup>
 
   <ItemGroup>
@@ -323,6 +328,7 @@
     <!-- Build the notification and widget hosts before the app's packaging target publishes them. -->
     <ProjectReference Include="..\Wino.NotificationHost\Wino.NotificationHost.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="..\Wino.WidgetHost\Wino.WidgetHost.csproj" ReferenceOutputAssembly="false" Private="false" />
+
   </ItemGroup>
   <ItemDefinitionGroup>
     <!-- Project-only runs have no solution/global Platform or RID. Propagate the
@@ -568,6 +574,39 @@
   </Target>
 
 	<ItemGroup>
+        <ProjectReference Include="..\Wino.Mail.BackgroundSyncHost\Wino.Mail.BackgroundSyncHost.csproj"
+                          ReferenceOutputAssembly="false"
+                          Private="false"
+                          GlobalPropertiesToRemove="PublishAot;PublishTrimmed;TrimMode;SelfContained;WindowsPackageType;GenerateAppxPackageOnBuild;AppxBundle;AppxBundlePlatforms;UapAppxPackageBuildMode;AppxPackageSigningEnabled;AppxPackageDir" />
 		<ProjectReference Include="..\Wino.Platform.Windows\Wino.Platform.Windows.csproj" />
 	</ItemGroup>
+
+  <Target Name="IncludeBackgroundSyncHostBuildOutput" AfterTargets="ResolveProjectReferences" Condition="'$(WinoIsReleaseBuild)' != 'true'">
+    <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
+           Text="BackgroundSyncHost project reference did not produce Wino.Mail.BackgroundSyncHost.exe." />
+    <ItemGroup>
+      <BackgroundSyncHostContent Include="$(BackgroundSyncHostOutput)**\*" />
+      <Content Include="@(BackgroundSyncHostContent)"
+               CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest"
+               Link="BackgroundSyncHost\%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="PublishBackgroundSyncHost" AfterTargets="ResolveProjectReferences" Condition="'$(WinoIsReleaseBuild)' == 'true'">
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\Wino.Mail.BackgroundSyncHost\Wino.Mail.BackgroundSyncHost.csproj"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=true;PublishSingleFile=false;PublishTrimmed=false;PublishAot=false;WindowsAppSDKSelfContained=true;GenerateAppxPackageOnBuild=false;WindowsPackageType=None;PublishDir=$(BackgroundSyncHostOutput);Restore=false"
+             RemoveProperties="GenerateAppxPackageOnBuild;AppxBundle;AppxBundlePlatforms;UapAppxPackageBuildMode;AppxPackageSigningEnabled;AppxPackageDir;WindowsPackageType" />
+    <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
+           Text="BackgroundSyncHost publish did not produce Wino.Mail.BackgroundSyncHost.exe." />
+    <ItemGroup>
+      <BackgroundSyncHostContent Include="$(BackgroundSyncHostOutput)**\*" />
+      <Content Include="@(BackgroundSyncHostContent)"
+               CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest"
+               Link="BackgroundSyncHost\%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

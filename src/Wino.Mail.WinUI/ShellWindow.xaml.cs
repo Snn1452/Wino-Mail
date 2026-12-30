@@ -931,6 +931,14 @@ public sealed partial class ShellWindow : WindowEx, IWinoShellWindow,
             if (!await PrepareMailModeForCloseAsync())
                 return;
 
+            if (closeBehavior == AppCloseBehavior.RunInBackgroundWithoutTrayIcon &&
+                app != null &&
+                !await app.StartBackgroundSyncHostIfNeededAsync())
+            {
+                Serilog.Log.Error("The shell close was canceled because BackgroundSyncHost could not be started.");
+                return;
+            }
+
             if (app?.TryPrepareForBackgroundShellWindowClose(closeBehavior) != true)
                 return;
 

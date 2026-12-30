@@ -174,6 +174,17 @@ public partial class App : WinoApplication,
         if (_isExiting || !isBackgroundBehavior)
             return false;
 
+        // Without a tray icon, the shell must close the WinUI process. The separately packaged
+        // BackgroundSyncHost owns the runtime after this process exits.
+        if (closeBehavior == AppCloseBehavior.RunInBackgroundWithoutTrayIcon)
+        {
+            DisposeTrayIcon();
+            ReleaseBackgroundLifetimeWindow();
+            LogActivation("Background shell close prepared without a system tray icon; stopping the foreground runtime before handoff.");
+            ExitApplication();
+            return true;
+        }
+
         var createdLifetimeWindow = false;
 
         if (_backgroundLifetimeWindow == null)
@@ -195,13 +206,6 @@ public partial class App : WinoApplication,
                     "Failed to create the background lifetime window. Shell close was canceled to preserve the running application.");
                 return false;
             }
-        }
-
-        if (closeBehavior == AppCloseBehavior.RunInBackgroundWithoutTrayIcon)
-        {
-            DisposeTrayIcon();
-            LogActivation("Background shell close prepared without a system tray icon.");
-            return true;
         }
 
         EnsureTrayIconCreated();
@@ -682,6 +686,7 @@ public partial class App : WinoApplication,
             var runtimeStop = Lifecycle.StopAsync(this);
             var draftStop = updates?.DisposeAsync().AsTask() ?? Task.CompletedTask;
             await Task.WhenAll(runtimeStop, draftStop).WaitAsync(TimeSpan.FromSeconds(5));
+            ReleaseRuntimeOwnership();
         }
         catch (Exception)
         {
@@ -1154,6 +1159,18 @@ public partial class App : WinoApplication,
         return new ShellWindowActivationResult(shellWindow, wasCreated);
     }
 
+    private async Task StartBackgroundHostAndExitAsync()
+    {
+        if (!await StartBackgroundSyncHostIfNeededAsync().ConfigureAwait(true))
+        {
+            Log.Warning("BackgroundSyncHost could not be started; keeping the foreground runtime alive.");
+            return;
+        }
+
+        LogActivation("BackgroundSyncHost is ready to take runtime ownership after WinUI exits.");
+        ExitApplication();
+    }
+
     private async Task HandleStoreUpdateToastAsync()
     {
         if (!IsAppRunning())
@@ -1179,6 +1196,13 @@ public partial class App : WinoApplication,
         }
 
         _isResidentBackgroundStart = true;
+
+        if (_preferencesService?.AppCloseBehavior == AppCloseBehavior.RunInBackgroundWithoutTrayIcon)
+        {
+            _ = StartBackgroundHostAndExitAsync();
+            LogActivation("Launched by startup task. Handing the runtime to BackgroundSyncHost without creating a window.");
+            return;
+        }
 
         _ = ExecuteOnActivationUiThreadAsync(() =>
         {
@@ -1659,6 +1683,7 @@ public partial class App : WinoApplication,
         if (propertyName is nameof(IPreferencesService.AppCloseBehavior) or nameof(IPreferencesService.IsSystemTrayIconEnabled))
         {
             UpdateTrayIconState(allowCreation: true);
+
         }
     }
 
