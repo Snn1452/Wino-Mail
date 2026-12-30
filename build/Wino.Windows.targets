@@ -138,8 +138,7 @@
       <PackagingOutputs Include="@(_WinoBackgroundSyncHostPackagePayload)" />
     </ItemGroup>
     <Message Importance="High"
-             Text="Restored %(Identity) to %(TargetPath)"
-             Condition="'%(PackagingOutputs.TargetPath)' == 'BackgroundSyncHost\hostfxr.dll' or '%(PackagingOutputs.TargetPath)' == 'BackgroundSyncHost\hostpolicy.dll'" />
+             Text="Restored the full BackgroundSyncHost self-contained publish payload, including hostfxr.dll and hostpolicy.dll." />
   </Target>
 
 </Project>
