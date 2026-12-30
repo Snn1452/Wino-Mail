@@ -580,14 +580,17 @@ function Assert-PackagedReleaseProfile {
         $profile.PackageName -cne [string]$Manifest.Package.Identity.Name -or $profile.Publisher -cne [string]$Manifest.Package.Identity.Publisher) {
         throw 'The packaged release profile does not match its manifest or distribution.'
     }
-    $entries = @{ App = 'Mail'; CalendarApp = 'Calendar'; ContactsApp = 'People'; ToDoApp = 'Tasks' }
+    $entries = @{ App = 'Mail'; CalendarApp = 'Calendar'; ContactsApp = 'People'; ToDoApp = 'Tasks'; BackgroundSyncHost = 'Mail' }
     foreach ($app in $Manifest.Package.Applications.Application) {
-        $mode = $entries[[string]$app.Id]
+        $appId = [string]$app.Id
+        $mode = $entries[$appId]
         if (-not $mode) { throw 'Unknown application in release manifest.' }
         if ($profile.DisplayNames.$mode -cne $expected.DisplayNames.$mode -or
             $profile.NotificationActivatorIds.$mode -cne $expected.NotificationActivatorIds.$mode) { throw 'Unexpected release branding or notification identity.' }
+        $expectedDisplayName = $profile.DisplayNames.$mode
+        if ($appId -eq 'BackgroundSyncHost') { $expectedDisplayName = "$expectedDisplayName Background Service" }
         $visual = $app.SelectSingleNode("*[local-name()='VisualElements']")
-        if ($visual.GetAttribute('DisplayName') -cne $profile.DisplayNames.$mode) { throw 'Manifest display name differs from release branding.' }
+        if ($visual.GetAttribute('DisplayName') -cne $expectedDisplayName) { throw 'Manifest display name differs from release branding.' }
         foreach ($node in $app.SelectNodes(".//*[local-name()='ToastNotificationActivation']")) {
             if ($node.GetAttribute('ToastActivatorCLSID') -cne $profile.NotificationActivatorIds.$mode) { throw 'Notification manifest and runtime IDs differ.' }
         }

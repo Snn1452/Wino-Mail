@@ -3,9 +3,6 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
-    <!-- Windows gives the AI model only to a package tested with 26226 or later, so the versions in the manifest stay. -->
-    <AppxOSMinVersionReplaceManifestVersion>false</AppxOSMinVersionReplaceManifestVersion>
-    <AppxOSMaxVersionTestedReplaceManifestVersion>false</AppxOSMaxVersionTestedReplaceManifestVersion>
     <RootNamespace>Wino.Mail.WinUI</RootNamespace>
     <!-- Version-resource strings. Windows labels the tray icon in Settings > Taskbar with FileDescription. -->
     <AssemblyTitle>Wino Mail</AssemblyTitle>
@@ -34,10 +31,6 @@
     <PublishAot Condition="'$(WinoIsReleaseBuild)' == 'true'">$(UseNativeAot)</PublishAot>
     <PublishTrimmed Condition="'$(WinoIsReleaseBuild)' == 'true'">$(UseNativeAot)</PublishTrimmed>
     <TrimMode Condition="'$(WinoIsReleaseBuild)' == 'true'">full</TrimMode>
-    <!-- Release links the app as Wino.Mail.WinUI.dll and starts it from a small Wino.Mail.WinUI.exe (WinoBuildLauncher in
-         build/Wino.Windows.targets). CustomNativeMain keeps OutputType WinExe, which Sentry's native crash handler needs. -->
-    <NativeLib Condition="'$(PublishAot)' == 'true'">Shared</NativeLib>
-    <CustomNativeMain Condition="'$(PublishAot)' == 'true'">true</CustomNativeMain>
     <IncludePublishItemsOutputGroup Condition="'$(WinoIsReleaseBuild)' == 'true' and '$(PublishAot)' == 'true' and '$(GenerateAppxPackageOnBuild)' == 'true'">true</IncludePublishItemsOutputGroup>
     <Nullable>enable</Nullable>
 	<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -51,6 +44,11 @@
 	<WidgetHostPublishRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Platform)', '$(Configuration)', 'WidgetHosts'))</WidgetHostPublishRoot>
 	<WidgetHostOutput Condition="'$(WinoIsReleaseBuild)' != 'true'">$(MSBuildProjectDirectory)\..\Wino.WidgetHost\$(NotificationHostBuildSuffix)</WidgetHostOutput>
 	<WidgetHostOutput Condition="'$(WinoIsReleaseBuild)' == 'true'">$(WidgetHostPublishRoot)</WidgetHostOutput>
+    <BackgroundSyncHostBuildSuffix>bin\$(Platform)\$(Configuration)\net11.0-windows10.0.26100.0\$(RuntimeIdentifier)\</BackgroundSyncHostBuildSuffix>
+    <BackgroundSyncHostBuildOutput>$(MSBuildProjectDirectory)\..\Wino.Mail.BackgroundSyncHost\$(BackgroundSyncHostBuildSuffix)</BackgroundSyncHostBuildOutput>
+    <BackgroundSyncHostPublishRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', '$(Platform)', '$(Configuration)', 'BackgroundSyncHosts'))</BackgroundSyncHostPublishRoot>
+    <BackgroundSyncHostOutput Condition="'$(WinoIsReleaseBuild)' != 'true'">$(BackgroundSyncHostBuildOutput)</BackgroundSyncHostOutput>
+    <BackgroundSyncHostOutput Condition="'$(WinoIsReleaseBuild)' == 'true'">$(BackgroundSyncHostPublishRoot)</BackgroundSyncHostOutput>
 </PropertyGroup>
 
   <ItemGroup>
@@ -330,6 +328,7 @@
     <!-- Build the notification and widget hosts before the app's packaging target publishes them. -->
     <ProjectReference Include="..\Wino.NotificationHost\Wino.NotificationHost.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="..\Wino.WidgetHost\Wino.WidgetHost.csproj" ReferenceOutputAssembly="false" Private="false" />
+
   </ItemGroup>
   <ItemDefinitionGroup>
     <!-- Project-only runs have no solution/global Platform or RID. Propagate the
@@ -575,6 +574,60 @@
   </Target>
 
 	<ItemGroup>
-		<ProjectReference Include="..\Wino.Platform.Windows\Wino.Platform.Windows.csproj" />
+		<ProjectReference Include="..\Wino.Platform.Windows\Wino.Platform.Windows.csproj" GlobalPropertiesToRemove="WindowsAppSDKSelfContained" />
 	</ItemGroup>
+
+  <Target Name="BuildBackgroundSyncHost" BeforeTargets="PrepareForBuild"
+          Condition="'$(WinoIsReleaseBuild)' != 'true' and '$(BuildingSolutionFile)' != 'true'">
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\Wino.Mail.BackgroundSyncHost\Wino.Mail.BackgroundSyncHost.csproj"
+             Targets="Restore;Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=false;PublishAot=false;PublishTrimmed=false;WindowsAppSDKSelfContained=true;WindowsPackageType=None;GenerateAppxPackageOnBuild=false"
+             RemoveProperties="PublishAot;PublishTrimmed;TrimMode;SelfContained;WindowsPackageType;GenerateAppxPackageOnBuild;AppxBundle;AppxBundlePlatforms;UapAppxPackageBuildMode;AppxPackageSigningEnabled;AppxPackageDir;ArtifactsPath" />
+    <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
+           Text="BackgroundSyncHost build did not produce Wino.Mail.BackgroundSyncHost.exe." />
+  </Target>
+
+  <Target Name="IncludeBackgroundSyncHostBuildOutput" AfterTargets="ResolveProjectReferences" Condition="'$(WinoIsReleaseBuild)' != 'true'">
+    <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
+           Text="BackgroundSyncHost build did not produce Wino.Mail.BackgroundSyncHost.exe." />
+    <ItemGroup>
+      <BackgroundSyncHostContent Include="$(BackgroundSyncHostOutput)**\*" />
+      <Content Include="@(BackgroundSyncHostContent)"
+               CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest"
+               Link="BackgroundSyncHost\%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="PublishBackgroundSyncHost" BeforeTargets="PrepareForBuild" Condition="'$(WinoIsReleaseBuild)' == 'true' and '$(GenerateAppxPackageOnBuild)' == 'true'">
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\Wino.Mail.BackgroundSyncHost\Wino.Mail.BackgroundSyncHost.csproj"
+             Targets="Restore;Publish"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=false;PublishSingleFile=false;PublishTrimmed=false;PublishAot=false;WindowsAppSDKSelfContained=true;GenerateAppxPackageOnBuild=false;WindowsPackageType=None;PublishDir=$(BackgroundSyncHostOutput)"
+             RemoveProperties="GenerateAppxPackageOnBuild;AppxBundle;AppxBundlePlatforms;UapAppxPackageBuildMode;AppxPackageSigningEnabled;AppxPackageDir;WindowsPackageType" />
+    <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
+           Text="BackgroundSyncHost publish did not produce Wino.Mail.BackgroundSyncHost.exe." />
+
+    <!--
+      The headless host explicitly disables local AI: it replaces IMailIntelligenceCoordinator with a no-op,
+      removes local AI startup workers, and advertises LocalAi=false. The Wino.AI package still contributes
+      transitive model and ONNX native assets to the publish folder; those are only needed by the foreground
+      WinUI process and must not be copied into the BackgroundSyncHost subfolder.
+    -->
+    <ItemGroup>
+      <_WinoBackgroundAiPayload Include="$(BackgroundSyncHostOutput)Models\**\*" />
+      <_WinoBackgroundAiPayload Include="$(BackgroundSyncHostOutput)onnxruntime*.dll" />
+      <_WinoBackgroundAiPayload Include="$(BackgroundSyncHostOutput)DirectML.dll" />
+    </ItemGroup>
+    <Delete Files="@(_WinoBackgroundAiPayload)" />
+
+    <ItemGroup>
+      <!-- PDB files are exported separately for the foreground app; host dependency PDBs are not runtime assets. -->
+      <BackgroundSyncHostContent Include="$(BackgroundSyncHostOutput)**\*" Exclude="$(BackgroundSyncHostOutput)**\*.pdb" />
+      <Content Include="@(BackgroundSyncHostContent)"
+               CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest"
+               Link="BackgroundSyncHost\%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+
 </Project>

@@ -3,10 +3,19 @@
        CsWinRT AOT settings, WinUI head warnings, and MSIX payload handling. -->
 
   <PropertyGroup Condition="'$(WinoIsReleaseBuild)' == 'true' and $(TargetFramework.Contains('-windows'))">
-    <CsWinRTAotOptimizerEnabled>true</CsWinRTAotOptimizerEnabled>
+    <CsWinRTAotOptimizerEnabled Condition="'$(MSBuildProjectName)' != 'Wino.Mail.BackgroundSyncHost'">true</CsWinRTAotOptimizerEnabled>
     <!-- Level 3 is the strictest CsWinRT level: it adds trim/AOT checks on casts to WinRT runtime classes. -->
-    <CsWinRTAotWarningLevel>3</CsWinRTAotWarningLevel>
+    <CsWinRTAotWarningLevel Condition="'$(MSBuildProjectName)' != 'Wino.Mail.BackgroundSyncHost'">3</CsWinRTAotWarningLevel>
     <EnableBindingDiagnostics>true</EnableBindingDiagnostics>
+  </PropertyGroup>
+
+  <!-- The packaged background host stays framework-dependent IL rather than an AOT or trimmed publish root. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Wino.Mail.BackgroundSyncHost'">
+    <IsAotCompatible>false</IsAotCompatible>
+    <IsTrimmable>false</IsTrimmable>
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>false</EnableAotAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
   </PropertyGroup>
 
   <!-- Task Manager and File Explorer read the icon inside the .exe, not the package logos. -->
