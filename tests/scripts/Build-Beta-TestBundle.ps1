@@ -45,7 +45,8 @@ function Sign-SideloadRelease {
     $channelInfo = @($Plan.SideloadChannels | Where-Object { $_.Name -eq $Channel } | Select-Object -First 1)
     if ($channelInfo.Count -ne 1) { throw "Release channel '$Channel' was not found in the release plan." }
 
-    $readyFolder = Join-Path $Staging "ready/$Channel"
+    $releaseStaging = Split-Path -Parent $Staging
+    $readyFolder = Join-Path $releaseStaging "ready/$Channel"
     $null = New-Item -ItemType Directory -Path $readyFolder -Force
     $logPath = Join-Path $Staging 'logs/sign-beta-test.log'
     Invoke-ReleaseTool $Tools.SignTool @('sign', '/fd', 'SHA256', '/sha1', $script:CiTestCertificate.Thumbprint, $Bundle) $logPath

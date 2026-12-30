@@ -62,7 +62,22 @@ function Invoke-PackagedHostSmokeTest {
 try {
     Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' -ErrorAction Stop | Out-Null
     $certificateImported = $true
-    Add-AppxPackage -Path $bundlePath -ForceApplicationShutdown -ErrorAction Stop
+    $dependencyDirectory = Join-Path $releaseDirectory 'Dependencies'
+    $dependencyPackages = @()
+    if (Test-Path -LiteralPath $dependencyDirectory -PathType Container) {
+        $dependencyPackages = @(
+            Get-ChildItem -LiteralPath $dependencyDirectory -File -Recurse |
+                Where-Object { $_.Extension -in @('.appx', '.msix') }
+        )
+    }
+
+    if ($dependencyPackages.Count -gt 0) {
+        Write-Host "Installing $($dependencyPackages.Count) external package dependencies."
+        Add-AppxPackage -Path $bundlePath -DependencyPath @($dependencyPackages.FullName) -ForceApplicationShutdown -ErrorAction Stop
+    }
+    else {
+        Add-AppxPackage -Path $bundlePath -ForceApplicationShutdown -ErrorAction Stop
+    }
 
     $package = Get-AppxPackage -Name $PackageName -ErrorAction Stop
     if ([string]$package.PackageFamilyName -notmatch '^WinoMail\.Beta_') {
