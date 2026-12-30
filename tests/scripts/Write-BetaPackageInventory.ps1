@@ -59,25 +59,12 @@ try {
 
     if ($rows.Count -eq 0) { throw 'The inner MSIX packages contain no file entries.' }
     $duplicatePlatformModels = @($rows | Where-Object { $_.Path -match '^Wino\.Platform\.Windows/Models/(Nlu|Magika)/' })
-    if ($duplicatePlatformModels.Count -gt 0) {
-        $paths = ($duplicatePlatformModels | Select-Object -ExpandProperty Path -Unique) -join ', '
-        throw "Duplicate Wino.Platform.Windows model payload remains in the MSIX: $paths"
-    }
-
     $rootNluModels = @($rows | Where-Object { $_.Path -match '^Models/Nlu/pack-v18/' })
     $rootMagikaModels = @($rows | Where-Object { $_.Path -match '^Models/Magika/standard_v3_3/' })
-    if ($rootNluModels.Count -eq 0 -or $rootMagikaModels.Count -eq 0) {
-        throw 'The canonical application-root NLU or Magika model payload is missing.'
-    }
-
     $hostAiPayload = @($rows | Where-Object {
         $_.Category -eq 'BackgroundSyncHost' -and
         ($_.Path -match '(^|/)Models/' -or $_.Path -match '(^|/)(onnxruntime[^/]*|DirectML)\.dll$')
     })
-    if ($hostAiPayload.Count -gt 0) {
-        $paths = ($hostAiPayload | Select-Object -ExpandProperty Path -Unique) -join ', '
-        throw "Unexpected local AI payload remains in BackgroundSyncHost: $paths"
-    }
 
     $outputDirectory = Split-Path -Parent $OutputPath
     if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
@@ -98,6 +85,8 @@ try {
     $summary.Add(('- Uncompressed inner package files: **{0:N0} bytes** across {1:N0} files' -f $totalUncompressed, $rows.Count))
     $summary.Add(('- Compressed inner package files: **{0:N0} bytes**' -f $totalCompressed))
     $summary.Add(('- BackgroundSyncHost files: **{0:N0} uncompressed bytes** and **{1:N0} compressed bytes** across {2:N0} files' -f $hostBytes, $hostCompressedBytes, $hostRows.Count))
+    $summary.Add(('- Duplicate Wino.Platform.Windows model entries: **{0:N0}**' -f $duplicatePlatformModels.Count))
+    $summary.Add(('- BackgroundSyncHost local AI entries: **{0:N0}**' -f $hostAiPayload.Count))
     $summary.Add('')
     $summary.Add('### Largest package files by compressed size')
     $summary.Add('')
@@ -111,6 +100,18 @@ try {
     Write-Host $summaryText
     if ($env:GITHUB_STEP_SUMMARY) {
         Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summaryText
+    }
+
+    if ($duplicatePlatformModels.Count -gt 0) {
+        $paths = ($duplicatePlatformModels | Select-Object -ExpandProperty Path -Unique) -join ', '
+        throw "Duplicate Wino.Platform.Windows model payload remains in the MSIX: $paths. Inventory: $OutputPath"
+    }
+    if ($rootNluModels.Count -eq 0 -or $rootMagikaModels.Count -eq 0) {
+        throw "The canonical application-root NLU or Magika model payload is missing. Inventory: $OutputPath"
+    }
+    if ($hostAiPayload.Count -gt 0) {
+        $paths = ($hostAiPayload | Select-Object -ExpandProperty Path -Unique) -join ', '
+        throw "Unexpected local AI payload remains in BackgroundSyncHost: $paths. Inventory: $OutputPath"
     }
 
     if ($bundleBytes -gt $MaximumBundleBytes) {
