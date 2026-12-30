@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 
 $releaseScript = Join-Path $PSScriptRoot '..\..\scripts\release\windows\build-releases.ps1'
 $releaseOutputRoot = Join-Path $env:RUNNER_TEMP 'Wino Beta Test Releases'
-. $releaseScript -BetaAssetsPath $BetaAssetsPath -OutputRoot $releaseOutputRoot
+. $releaseScript -NonInteractive -TreatWarningsAsErrors -Beta -Architectures x64 -BetaAssetsPath $BetaAssetsPath -OutputRoot $releaseOutputRoot
 
 $script:CiTestCertificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$CertificateThumbprint" -ErrorAction Stop
 if (-not $script:CiTestCertificate.HasPrivateKey) {
