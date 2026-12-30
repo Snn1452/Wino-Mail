@@ -92,11 +92,11 @@
         hostfxr.dll, hostpolicy.dll, CoreCLR, and its managed dependencies.
       -->
       <PackagingOutputs Remove="@(PackagingOutputs)"
-                        Condition="'%(PackagingOutputs.Extension)' == '.dll' and '%(PackagingOutputs.NearestTargetFramework)' != '' and !$([System.String]::Copy('%(PackagingOutputs.TargetPath)').Contains('BackgroundSyncHost'))" />
+                        Condition="'%(PackagingOutputs.Extension)' == '.dll' and '%(PackagingOutputs.NearestTargetFramework)' != ''" />
       <PackagingOutputs Remove="@(PackagingOutputs)"
-                        Condition="'%(PackagingOutputs.Extension)' == '.dll' and $([System.String]::Copy('%(PackagingOutputs.FullPath)').Contains('\lib\net')) and !$([System.String]::Copy('%(PackagingOutputs.TargetPath)').Contains('BackgroundSyncHost'))" />
+                        Condition="'%(PackagingOutputs.Extension)' == '.dll' and $([System.String]::Copy('%(PackagingOutputs.FullPath)').Contains('\lib\net'))" />
       <PackagingOutputs Remove="@(PackagingOutputs)"
-                        Condition="$([System.String]::Copy('%(PackagingOutputs.FullPath)').Contains('\microsoft.netcore.app.runtime.win-')) and !$([System.String]::Copy('%(PackagingOutputs.TargetPath)').Contains('BackgroundSyncHost'))" />
+                        Condition="$([System.String]::Copy('%(PackagingOutputs.FullPath)').Contains('\microsoft.netcore.app.runtime.win-'))" />
 
       <!-- The linked directory contains IL inputs to ILC, never Native AOT runtime payload. -->
       <PackagingOutputs Remove="@(PackagingOutputs)"
@@ -110,4 +110,36 @@
       </PackagingOutputs>
     </ItemGroup>
   </Target>
+  <!--
+    The AOT head filters above intentionally remove IL/runtime assets from the WinUI application.
+    BackgroundSyncHost is a separate self-contained IL executable in the same MSIX. Its publish
+    output must be restored after those filters, using explicit package-relative paths rather
+    than relying on TargetPath metadata propagated through the project-output groups.
+  -->
+  <Target Name="WinoRestoreBackgroundSyncHostPackagePayload"
+          AfterTargets="WinoPreferNativeAotPublishPayload"
+          BeforeTargets="_ComputeAppxPackagePayload"
+          Condition="'$(MSBuildProjectName)' == 'Wino.Mail.WinUI' and '$(WinoIsReleaseBuild)' == 'true' and '$(PublishAot)' == 'true' and '$(IncludePublishItemsOutputGroup)' == 'true'">
+    <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
+           Text="BackgroundSyncHost publish output is missing: $(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe" />
+    <Error Condition="!Exists('$(BackgroundSyncHostOutput)hostfxr.dll')"
+           Text="BackgroundSyncHost publish output is missing hostfxr.dll: $(BackgroundSyncHostOutput)hostfxr.dll" />
+    <Error Condition="!Exists('$(BackgroundSyncHostOutput)hostpolicy.dll')"
+           Text="BackgroundSyncHost publish output is missing hostpolicy.dll: $(BackgroundSyncHostOutput)hostpolicy.dll" />
+    <ItemGroup>
+      <_WinoBackgroundSyncHostPackagePayload Include="$(BackgroundSyncHostOutput)**\*">
+        <TargetPath>BackgroundSyncHost\%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
+        <OutputGroup>PublishItemsOutputGroupOutput</OutputGroup>
+        <ProjectName>$(MSBuildProjectName)</ProjectName>
+      </_WinoBackgroundSyncHostPackagePayload>
+      <PackagingOutputs Remove="@(_WinoBackgroundSyncHostPackagePayload)"
+                        MatchOnMetadata="TargetPath"
+                        MatchOnMetadataOptions="PathLike" />
+      <PackagingOutputs Include="@(_WinoBackgroundSyncHostPackagePayload)" />
+    </ItemGroup>
+    <Message Importance="High"
+             Text="Restored %(Identity) to %(TargetPath)"
+             Condition="'%(PackagingOutputs.TargetPath)' == 'BackgroundSyncHost\hostfxr.dll' or '%(PackagingOutputs.TargetPath)' == 'BackgroundSyncHost\hostpolicy.dll'" />
+  </Target>
+
 </Project>
