@@ -4,25 +4,6 @@
     <_WinoReleaseExportDir>$(WinoReleaseStagingRoot)\$(Platform)\</_WinoReleaseExportDir>
   </PropertyGroup>
 
-  <!--
-    Wino.Services supplies the local models directly to the WinUI app. The same Wino.AI
-    content is also propagated through the Wino.Platform.Windows ProjectReference, where
-    it receives a second, non-resolvable Wino.Platform.Windows/Models package path.
-    Keep the application-root Models tree and discard only that transitive duplicate.
-  -->
-  <Target Name="WinoExcludeTransitivePlatformModels"
-          AfterTargets="_ComputeAppxPackagePayload"
-          BeforeTargets="WinoExportReleasePayload"
-          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
-    <ItemGroup>
-      <_WinoDuplicatePlatformModelPayload Include="@(AppxPackagePayload)"
-        Condition="$([System.String]::Copy('%(AppxPackagePayload.TargetPath)').Contains('Wino.Platform.Windows')) and $([System.String]::Copy('%(AppxPackagePayload.TargetPath)').Contains('Models'))" />
-      <AppxPackagePayload Remove="@(_WinoDuplicatePlatformModelPayload)" />
-    </ItemGroup>
-    <Message Importance="high"
-             Text="Excluded duplicate Wino.Platform.Windows model payload items: @(_WinoDuplicatePlatformModelPayload->'%(TargetPath)', ', ')" />
-  </Target>
-
   <Target Name="WinoExportReleasePayload" AfterTargets="_ComputeAppxPackagePayload"
           Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
     <Error Condition="'@(AppxPackagePayload)' == ''" Text="The release package payload is empty." />
