@@ -3,14 +3,14 @@
        CsWinRT AOT settings, WinUI head warnings, and MSIX payload handling. -->
 
   <PropertyGroup Condition="'$(WinoIsReleaseBuild)' == 'true' and $(TargetFramework.Contains('-windows'))">
-    <!-- The background host is self-contained IL, not a Native AOT or trimmed publish root. -->
+    <!-- The background host is framework-dependent IL, not a Native AOT or trimmed publish root. -->
     <CsWinRTAotOptimizerEnabled Condition="'$(MSBuildProjectName)' != 'Wino.Mail.BackgroundSyncHost'">true</CsWinRTAotOptimizerEnabled>
     <!-- Level 3 is the strictest CsWinRT level: it adds trim/AOT checks on casts to WinRT runtime classes. -->
     <CsWinRTAotWarningLevel Condition="'$(MSBuildProjectName)' != 'Wino.Mail.BackgroundSyncHost'">3</CsWinRTAotWarningLevel>
     <EnableBindingDiagnostics>true</EnableBindingDiagnostics>
   </PropertyGroup>
 
-  <!-- The headless synchronization host is a self-contained IL process, not a Native AOT or trimmed publish root. -->
+  <!-- The headless synchronization host is a framework-dependent IL process, not a Native AOT or trimmed publish root. -->
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Wino.Mail.BackgroundSyncHost'">
     <IsAotCompatible>false</IsAotCompatible>
     <IsTrimmable>false</IsTrimmable>
@@ -88,8 +88,8 @@
       -->
       <!--
         Remove managed IL dependencies and the .NET runtime pack from the Native AOT WinUI payload only.
-        BackgroundSyncHost is a separate self-contained IL process in the same MSIX; it must retain
-        hostfxr.dll, hostpolicy.dll, CoreCLR, and its managed dependencies.
+        BackgroundSyncHost is a separate framework-dependent IL process in the same MSIX; its app-specific
+        dependencies remain packaged while the shared .NET runtime is supplied by the installed runtime.
       -->
       <PackagingOutputs Remove="@(PackagingOutputs)"
                         Condition="'%(PackagingOutputs.Extension)' == '.dll' and '%(PackagingOutputs.NearestTargetFramework)' != ''" />
@@ -109,39 +109,6 @@
         <ProjectName>$(ProjectName)</ProjectName>
       </PackagingOutputs>
     </ItemGroup>
-  </Target>
-  <!--
-    The AOT head filters above intentionally remove IL/runtime assets from the WinUI application.
-    BackgroundSyncHost is a separate self-contained IL executable in the same MSIX. Its publish
-    output must be restored after those filters, using explicit package-relative paths rather
-    than relying on TargetPath metadata propagated through the project-output groups.
-  -->
-  <Target Name="WinoRestoreBackgroundSyncHostPackagePayload"
-          AfterTargets="WinoPreferNativeAotPublishPayload"
-          BeforeTargets="_ComputeAppxPackagePayload"
-          Condition="'$(MSBuildProjectName)' == 'Wino.Mail.WinUI' and '$(WinoIsReleaseBuild)' == 'true' and '$(PublishAot)' == 'true' and '$(IncludePublishItemsOutputGroup)' == 'true'">
-    <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
-           Text="BackgroundSyncHost publish output is missing: $(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe" />
-    <Error Condition="!Exists('$(BackgroundSyncHostOutput)hostfxr.dll')"
-           Text="BackgroundSyncHost publish output is missing hostfxr.dll: $(BackgroundSyncHostOutput)hostfxr.dll" />
-    <Error Condition="!Exists('$(BackgroundSyncHostOutput)hostpolicy.dll')"
-           Text="BackgroundSyncHost publish output is missing hostpolicy.dll: $(BackgroundSyncHostOutput)hostpolicy.dll" />
-    <ItemGroup>
-      <!-- All other BackgroundSyncHost publish files are already present in PackagingOutputs.
-           The WinUI Native AOT filters remove only these two framework-host files. -->
-      <PackagingOutputs Include="$(BackgroundSyncHostOutput)hostfxr.dll">
-        <TargetPath>BackgroundSyncHost\hostfxr.dll</TargetPath>
-        <OutputGroup>PublishItemsOutputGroupOutput</OutputGroup>
-        <ProjectName>$(MSBuildProjectName)</ProjectName>
-      </PackagingOutputs>
-      <PackagingOutputs Include="$(BackgroundSyncHostOutput)hostpolicy.dll">
-        <TargetPath>BackgroundSyncHost\hostpolicy.dll</TargetPath>
-        <OutputGroup>PublishItemsOutputGroupOutput</OutputGroup>
-        <ProjectName>$(MSBuildProjectName)</ProjectName>
-      </PackagingOutputs>
-    </ItemGroup>
-    <Message Importance="High"
-             Text="Restored BackgroundSyncHost hostfxr.dll and hostpolicy.dll after Native AOT payload filtering." />
   </Target>
 
 </Project>
