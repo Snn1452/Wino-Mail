@@ -1,0 +1,184 @@
+name: Build installable Wino Mail fork Beta MSIXBundle
+
+on:
+  push:
+    branches:
+      - feature/2.2.23-background-sync
+    paths:
+      - '.github/workflows/build-beta-msixbundle.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-install:
+    name: Build and install-test fork Beta 2.2.23.0 x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the fork's 2.2.23 source
+        uses: actions/checkout@v4
+        with:
+          ref: feature/2.2.23-background-sync
+
+      - name: Set up the exact SDK from global.json
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+
+      - name: Validate the fork source and create a temporary Beta certificate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
+          $profile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Beta.json' -Raw | ConvertFrom-Json
+          $sdk = Get-Content -LiteralPath 'global.json' -Raw | ConvertFrom-Json
+
+          if ([string]$manifest.Package.Identity.Version -cne '2.2.23.0') {
+            throw "Fork source version is $($manifest.Package.Identity.Version), expected 2.2.23.0."
+          }
+          if ([string]$profile.Distribution -cne 'Beta' -or
+              [string]$profile.PackageName -cne 'WinoMail.Beta' -or
+              [string]$profile.Publisher -cne 'CN=Burak Kaan Köse, O=Burak Kaan Köse, L=Wroclaw, S=Dolnośląskie, C=PL') {
+            throw 'The fork Beta identity differs from the installed WinoMail.Beta identity.'
+          }
+          if ([string]$sdk.sdk.version -cne '11.0.100') {
+            throw "The source SDK pin changed unexpectedly: $($sdk.sdk.version)."
+          }
+
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $profile.Publisher -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
+          if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
+            throw 'Could not create the temporary Beta signing certificate.'
+          }
+
+          "CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+          "PACKAGE_VERSION=$($manifest.Package.Identity.Version)" >> $env:GITHUB_ENV
+          "PACKAGE_PUBLISHER=$($profile.Publisher)" >> $env:GITHUB_ENV
+          Write-Host "Fork: $env:GITHUB_REPOSITORY"
+          Write-Host "Source commit: $env:GITHUB_SHA"
+          Write-Host "Package: WinoMail.Beta 2.2.23.0 x64"
+
+      - name: Build the fork's Beta MSIXBundle using its release pipeline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $betaAssets = Join-Path $env:GITHUB_WORKSPACE 'scripts/release/Assets/Beta'
+          $buildScript = Join-Path $env:GITHUB_WORKSPACE 'tests/scripts/Build-Beta-TestBundle.ps1'
+
+          pwsh -NoProfile -File $buildScript -CertificateThumbprint $env:CERT_THUMBPRINT -BetaAssetsPath $betaAssets
+          if ($LASTEXITCODE -ne 0) { throw 'The fork Beta MSIXBundle build failed.' }
+
+          $releaseDirectory = Join-Path (Join-Path (Join-Path $env:RUNNER_TEMP 'Wino Beta Test Releases') $env:PACKAGE_VERSION) 'Beta'
+          $bundle = Join-Path $releaseDirectory "WinoMail_Beta_$env:PACKAGE_VERSION.msixbundle"
+          $certificate = Join-Path $releaseDirectory 'WinoMail_Beta_TestCertificate.cer'
+
+          foreach ($file in @($bundle, $certificate)) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "The fork Beta output is missing: $file"
+            }
+          }
+
+          $signature = Get-AuthenticodeSignature -LiteralPath $bundle
+          if ($null -eq $signature.SignerCertificate -or
+              $signature.SignerCertificate.Thumbprint -cne $env:CERT_THUMBPRINT) {
+            throw 'The fork Beta bundle is not signed by the temporary certificate.'
+          }
+
+          "BUNDLE_PATH=$bundle" >> $env:GITHUB_ENV
+          "CERTIFICATE_PATH=$certificate" >> $env:GITHUB_ENV
+          "RELEASE_DIRECTORY=$releaseDirectory" >> $env:GITHUB_ENV
+          Write-Host "Fork bundle size: $((Get-Item -LiteralPath $bundle).Length) bytes"
+          Write-Host "Fork bundle SHA-256: $((Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash)"
+
+      - name: Install and verify the exact existing Beta package family
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Certificate -FilePath $env:CERTIFICATE_PATH -CertStoreLocation 'Cert:\CurrentUser\TrustedPeople' | Out-Null
+
+          $dependencyDirectory = Join-Path $env:RELEASE_DIRECTORY 'Dependencies'
+          $dependencies = @()
+          if (Test-Path -LiteralPath $dependencyDirectory -PathType Container) {
+            $dependencies = @(
+              Get-ChildItem -LiteralPath $dependencyDirectory -File -Recurse |
+                Where-Object { $_.Extension -in @('.appx', '.msix') } |
+                Select-Object -ExpandProperty FullName
+            )
+          }
+
+          if ($dependencies.Count -gt 0) {
+            Add-AppxPackage -Path $env:BUNDLE_PATH -DependencyPath $dependencies -ForceApplicationShutdown -ErrorAction Stop
+          } else {
+            Add-AppxPackage -Path $env:BUNDLE_PATH -ForceApplicationShutdown -ErrorAction Stop
+          }
+
+          $package = Get-AppxPackage -Name 'WinoMail.Beta' |
+            Where-Object { $_.Version -eq [version]'2.2.23.0' } |
+            Select-Object -First 1
+          if ($null -eq $package) { throw 'Windows did not install WinoMail.Beta 2.2.23.0.' }
+          if ([string]$package.PackageFamilyName -cne 'WinoMail.Beta_7rjpmfvdmr0e4') {
+            throw "Package family mismatch: $($package.PackageFamilyName). This would not upgrade the current 2.2.11 installation."
+          }
+          if ([string]$package.Architecture -cne 'X64') {
+            throw "Architecture mismatch: $($package.Architecture)."
+          }
+
+          $installedManifest = Get-AppxPackageManifest -Package $package
+          if ([string]$installedManifest.Package.Identity.Publisher -cne $env:PACKAGE_PUBLISHER) {
+            throw 'The installed Beta Publisher does not match the existing package identity.'
+          }
+          Write-Host "Installed and verified: $($package.PackageFullName)"
+          Write-Host "Existing package family preserved: $($package.PackageFamilyName)"
+
+      - name: Create artifact provenance metadata
+        shell: pwsh
+        run: |
+          $metadataPath = Join-Path $env:RELEASE_DIRECTORY 'artifact-metadata.json'
+          [ordered]@{
+            Repository = $env:GITHUB_REPOSITORY
+            Branch = 'feature/2.2.23-background-sync'
+            CommitSha = $env:GITHUB_SHA
+            RunId = [long]$env:GITHUB_RUN_ID
+            PackageName = 'WinoMail.Beta'
+            PackageFamilyName = 'WinoMail.Beta_7rjpmfvdmr0e4'
+            Publisher = $env:PACKAGE_PUBLISHER
+            Version = '2.2.23.0'
+            Architecture = 'x64'
+            BundleFile = [IO.Path]::GetFileName($env:BUNDLE_PATH)
+            BundleSizeBytes = (Get-Item -LiteralPath $env:BUNDLE_PATH).Length
+            BundleSha256 = (Get-FileHash -LiteralPath $env:BUNDLE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+            CertificateFile = [IO.Path]::GetFileName($env:CERTIFICATE_PATH)
+            CertificateThumbprint = $env:CERT_THUMBPRINT
+            CertificateSha256 = (Get-FileHash -LiteralPath $env:CERTIFICATE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $metadataPath -Encoding utf8
+
+          "METADATA_PATH=$metadataPath" >> $env:GITHUB_ENV
+
+      - name: Upload only the fork's installable Beta bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinoMail-Beta-2.2.23.0-fork-x64
+          path: |
+            ${{ env.BUNDLE_PATH }}
+            ${{ env.CERTIFICATE_PATH }}
+            ${{ env.METADATA_PATH }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Remove the temporary CI package and certificate
+        if: always()
+        shell: pwsh
+        run: |
+          Get-AppxPackage -Name 'WinoMail.Beta' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Version -eq [version]'2.2.23.0' } |
+            Remove-AppxPackage -ErrorAction SilentlyContinue
+
+          if ($env:CERT_THUMBPRINT) {
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+              Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue |
+                Where-Object Thumbprint -eq $env:CERT_THUMBPRINT |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            }
+          }
