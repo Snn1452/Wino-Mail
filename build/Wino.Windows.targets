@@ -3,9 +3,10 @@
        CsWinRT AOT settings, WinUI head warnings, and MSIX payload handling. -->
 
   <PropertyGroup Condition="'$(WinoIsReleaseBuild)' == 'true' and $(TargetFramework.Contains('-windows'))">
-    <CsWinRTAotOptimizerEnabled>true</CsWinRTAotOptimizerEnabled>
+    <!-- The background host is self-contained IL, not a Native AOT or trimmed publish root. -->
+    <CsWinRTAotOptimizerEnabled Condition="'$(MSBuildProjectName)' != 'Wino.Mail.BackgroundSyncHost'">true</CsWinRTAotOptimizerEnabled>
     <!-- Level 3 is the strictest CsWinRT level: it adds trim/AOT checks on casts to WinRT runtime classes. -->
-    <CsWinRTAotWarningLevel>3</CsWinRTAotWarningLevel>
+    <CsWinRTAotWarningLevel Condition="'$(MSBuildProjectName)' != 'Wino.Mail.BackgroundSyncHost'">3</CsWinRTAotWarningLevel>
     <EnableBindingDiagnostics>true</EnableBindingDiagnostics>
   </PropertyGroup>
 
