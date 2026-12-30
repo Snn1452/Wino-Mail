@@ -1,0 +1,70 @@
+name: Windows Background Sync CI
+
+on:
+  push:
+    branches:
+      - feature/2.2.23-background-sync
+    paths:
+      - '.github/workflows/background-sync-ci.yml'
+      - 'src/**'
+      - 'scripts/release/**'
+      - 'tests/**'
+      - 'build/**'
+      - 'Directory.*'
+      - 'WinoMail.slnx'
+      - 'global.json'
+      - 'nuget.config'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-background-sync
+  cancel-in-progress: true
+
+jobs:
+  beta-runtime:
+    name: Build and exercise the packaged background host
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up the repository-pinned .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+
+      - name: Build the complete solution with Release analyzers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build WinoMail.slnx --configuration Release --verbosity minimal /m:1 /p:Platform=x64 /p:UseNativeAot=false /p:EnableMsixTooling=false /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false /p:RestoreConfigFile=nuget.config
+          if ($LASTEXITCODE -ne 0) { throw 'The complete Release solution build failed.' }
+
+      - name: Create an ephemeral Beta test certificate and build the Native AOT MSIXBundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $profile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Beta.json' -Raw | ConvertFrom-Json
+          if ($profile.Distribution -cne 'Beta' -or $profile.PackageName -cne 'WinoMail.Beta') {
+            throw 'Beta release profile identity mismatch.'
+          }
+
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $profile.Publisher -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddDays(7)
+          if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
+            throw 'Could not create the ephemeral Beta test certificate.'
+          }
+
+          "CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+          pwsh -NoProfile -File .\tests\scripts\Build-Beta-TestBundle.ps1 -CertificateThumbprint $certificate.Thumbprint -BetaAssetsPath .\scripts\release\Assets\Beta
+          if ($LASTEXITCODE -ne 0) { throw 'The Native AOT Beta MSIXBundle build failed.' }
+
+      - name: Install the test package and verify runtime ownership handoff
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File .\tests\scripts\Test-Beta-BackgroundSyncHost.ps1 -CertificateThumbprint $env:CERT_THUMBPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'The packaged BackgroundSyncHost runtime tests failed.' }
