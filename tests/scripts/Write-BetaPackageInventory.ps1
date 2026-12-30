@@ -7,7 +7,7 @@ param(
     [string]$BundlePath,
     [Parameter(Mandatory)]
     [string]$OutputPath,
-    [long]$MaximumBundleBytes = 300000000
+    [long]$MaximumBundleBytes = 270000000
 )
 
 Set-StrictMode -Version Latest

@@ -125,7 +125,7 @@ jobs:
           "certificate=$((Resolve-Path -LiteralPath $certificate).Path)" >> $env:GITHUB_OUTPUT
           "metadata=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'artifact-metadata.json')" >> $env:GITHUB_OUTPUT
           "inventory=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'package-content-inventory.csv')" >> $env:GITHUB_OUTPUT
-          pwsh -NoProfile -File .\tests\scripts\Write-BetaPackageInventory.ps1 -BundlePath $bundle -OutputPath (Join-Path $releaseDirectory 'package-content-inventory.csv') -MaximumBundleBytes 300000000
+          pwsh -NoProfile -File .\tests\scripts\Write-BetaPackageInventory.ps1 -BundlePath $bundle -OutputPath (Join-Path $releaseDirectory 'package-content-inventory.csv') -MaximumBundleBytes 270000000
           if ($LASTEXITCODE -ne 0) { throw 'Beta MSIXBundle exceeds the safe publication size or package inventory failed.' }
 
       - name: Install Beta test package and verify runtime ownership handoff
@@ -150,7 +150,7 @@ jobs:
             BundleFile = [IO.Path]::GetFileName($env:BUNDLE_PATH)
             BundleSha256 = (Get-FileHash -LiteralPath $env:BUNDLE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
             BundleSizeBytes = (Get-Item -LiteralPath $env:BUNDLE_PATH).Length
-            MaximumBundleBytes = 300000000
+            MaximumBundleBytes = 270000000
             TestCertificateFile = [IO.Path]::GetFileName($env:CERTIFICATE_PATH)
             TestCertificateThumbprint = $env:CERT_THUMBPRINT
             TestCertificateSha256 = (Get-FileHash -LiteralPath $env:CERTIFICATE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -257,8 +257,8 @@ jobs:
             throw 'The downloaded artifact provenance does not match this verified workflow run.'
           }
           $bundleSizeBytes = (Get-Item -LiteralPath $bundle.FullName).Length
-          if ($bundleSizeBytes -gt 300000000 -or [long]$metadata.BundleSizeBytes -ne $bundleSizeBytes -or [long]$metadata.MaximumBundleBytes -ne 300000000) {
-            throw "Refusing to publish Beta bundle: size is $bundleSizeBytes bytes and the publication limit is 300000000 bytes."
+          if ($bundleSizeBytes -gt 270000000 -or [long]$metadata.BundleSizeBytes -ne $bundleSizeBytes -or [long]$metadata.MaximumBundleBytes -ne 270000000) {
+            throw "Refusing to publish Beta bundle: size is $bundleSizeBytes bytes and the publication limit is 270000000 bytes."
           }
           $bundleHash = (Get-FileHash -LiteralPath $bundle.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $certificateHash = (Get-FileHash -LiteralPath $certificate.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
