@@ -40,7 +40,7 @@
     <ProjectReference Include="..\Wino.Providers.Exchange\Wino.Providers.Exchange.csproj" />
     <ProjectReference Include="..\Wino.Providers.Dav\Wino.Providers.Dav.csproj" />
     <ProjectReference Include="..\Wino.Mail.ViewModels\Wino.Mail.ViewModels.csproj" />
-    <ProjectReference Include="..\Wino.Platform.Windows\Wino.Platform.Windows.csproj" />
+    <ProjectReference Include="..\Wino.Platform.Windows\Wino.Platform.Windows.csproj" GlobalPropertiesToRemove="WindowsAppSDKSelfContained" />
     <ProjectReference Include="..\Wino.NotificationHost.Contracts\Wino.NotificationHost.Contracts.csproj" />
     <ProjectReference Include="..\Wino.PushRelay.Socket\Wino.PushRelay.Socket.csproj" />
   </ItemGroup>

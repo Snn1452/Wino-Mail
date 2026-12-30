@@ -578,7 +578,7 @@
                           ReferenceOutputAssembly="false"
                           Private="false"
                           GlobalPropertiesToRemove="PublishAot;PublishTrimmed;TrimMode;SelfContained;WindowsPackageType;GenerateAppxPackageOnBuild;AppxBundle;AppxBundlePlatforms;UapAppxPackageBuildMode;AppxPackageSigningEnabled;AppxPackageDir" />
-		<ProjectReference Include="..\Wino.Platform.Windows\Wino.Platform.Windows.csproj" />
+		<ProjectReference Include="..\Wino.Platform.Windows\Wino.Platform.Windows.csproj" GlobalPropertiesToRemove="WindowsAppSDKSelfContained" />
 	</ItemGroup>
 
   <Target Name="IncludeBackgroundSyncHostBuildOutput" AfterTargets="ResolveProjectReferences" Condition="'$(WinoIsReleaseBuild)' != 'true'">
