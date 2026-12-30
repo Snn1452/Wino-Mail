@@ -36,7 +36,7 @@ internal static class Program
     private static readonly TimeSpan StartupRetryDelay = TimeSpan.FromSeconds(10);
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         try
         {
@@ -48,6 +48,9 @@ internal static class Program
                 package.Id.Name,
                 package.Id.Publisher,
                 package.Id.FamilyName);
+
+            if (TryRunPackageSmokeTest(package, args) is { } smokeExitCode)
+                return smokeExitCode;
 
             using var instanceLock = AcquireInstanceLock();
             if (instanceLock is null)
@@ -97,6 +100,137 @@ internal static class Program
         }
     }
 
+    private static int? TryRunPackageSmokeTest(Package package, string[] args)
+    {
+        for (var index = 0; index < args.Length; index++)
+        {
+            var argument = args[index];
+            int? result = argument switch
+            {
+                "--identity-smoke-test" =>
+                    string.Equals(ReleaseIdentity.Current.Distribution, "Beta", StringComparison.Ordinal) &&
+                    string.Equals(ReleaseIdentity.Current.PackageFamilyName, package.Id.FamilyName, StringComparison.OrdinalIgnoreCase) ? 0 : 10,
+                "--foreground-ownership-smoke-test" => CheckForegroundOwnership(),
+                "--released-ownership-smoke-test" => CheckReleasedOwnership(),
+                "--initialization-smoke-test" => RunInitializationSmokeTestAsync().GetAwaiter().GetResult(),
+                _ => null
+            };
+
+            if (result is { } exitCode)
+            {
+                if (index + 1 >= args.Length)
+                    return 11;
+
+                try
+                {
+                    var resultPath = Path.GetFullPath(args[index + 1]);
+                    var temporaryRoot = Path.GetFullPath(Path.GetTempPath());
+                    if (!temporaryRoot.EndsWith(Path.DirectorySeparatorChar))
+                        temporaryRoot += Path.DirectorySeparatorChar;
+
+                    var resultName = Path.GetFileName(resultPath);
+                    if (!resultPath.StartsWith(temporaryRoot, StringComparison.OrdinalIgnoreCase) ||
+                        !resultName.StartsWith("wino-background-sync-ci-", StringComparison.OrdinalIgnoreCase) ||
+                        !resultName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return 13;
+                    }
+
+                    using var resultFile = new FileStream(resultPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                    using var writer = new StreamWriter(resultFile);
+                    writer.Write($"{Environment.ProcessId}|{exitCode}");
+                }
+                catch (Exception ex)
+                {
+                    try { Serilog.Log.Error(ex, "Could not write the package smoke-test result."); }
+                    catch { }
+                    return 12;
+                }
+
+                return exitCode;
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<int> RunInitializationSmokeTestAsync()
+    {
+        if (IsWinUiProcessRunning())
+            return 2;
+
+        using var runtimeOwnership = TryAcquireRuntimeOwnership();
+        if (runtimeOwnership is null)
+            return 3;
+
+        ServiceProvider? services = null;
+        ApplicationLifecycleCoordinator? lifecycle = null;
+        BackgroundHostLifecycle? host = null;
+
+        try
+        {
+            services = CreateServiceProvider();
+            lifecycle = services.GetRequiredService<ApplicationLifecycleCoordinator>();
+            host = new BackgroundHostLifecycle(services);
+
+            await lifecycle.StartAsync(host).ConfigureAwait(false);
+            var accounts = await services.GetRequiredService<IAccountService>().GetAccountsAsync().ConfigureAwait(false);
+            return accounts.Count == 0 ? 0 : 4;
+        }
+        catch (Exception ex)
+        {
+            try { Serilog.Log.Error(ex, "Background runtime initialization smoke test failed."); }
+            catch { }
+            return 5;
+        }
+        finally
+        {
+            if (lifecycle is not null && host is not null)
+            {
+                try { await lifecycle.StopAsync(host).ConfigureAwait(false); }
+                catch (Exception ex)
+                {
+                    try { Serilog.Log.Warning(ex, "Background runtime smoke-test shutdown failed."); }
+                    catch { }
+                }
+            }
+
+            if (services is not null)
+            {
+                try { await services.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception ex)
+                {
+                    try { Serilog.Log.Warning(ex, "Background runtime smoke-test services did not dispose cleanly."); }
+                    catch { }
+                }
+            }
+
+            try { SQLite.SQLiteAsyncConnection.ResetPool(); }
+            catch (Exception ex)
+            {
+                try { Serilog.Log.Warning(ex, "SQLite connection pool reset after the runtime smoke test failed."); }
+                catch { }
+            }
+        }
+    }
+
+    private static int CheckForegroundOwnership()
+    {
+        if (!IsWinUiProcessRunning())
+            return 2;
+
+        using var ownership = TryAcquireRuntimeOwnership();
+        return ownership is null ? 0 : 3;
+    }
+
+    private static int CheckReleasedOwnership()
+    {
+        if (IsWinUiProcessRunning())
+            return 2;
+
+        using var ownership = TryAcquireRuntimeOwnership();
+        return ownership is null ? 3 : 0;
+    }
     private static async Task<RuntimeSessionResult> RunRuntimeSessionAsync()
     {
         using var runtimeOwnership = TryAcquireRuntimeOwnership();
