@@ -81,12 +81,13 @@ internal sealed class HeadlessNotificationBuilder(
             {
                 var summary = NotificationContentRules.ComposeSummaryText(visibleMailItems.Count);
                 var payload = HeadlessNotificationPayloadBuilder.Build(
-                    [summary.Title, summary.Body ?? string.Empty],
+                    new[] { summary.Title, summary.Body ?? string.Empty },
                     HeadlessNotificationPayloadBuilder.Arguments((Constants.ToastModeKey, Constants.ToastModeMail)),
-                    [
+                    new[]
+                    {
                         (Translator.Buttons_Dismiss, HeadlessNotificationPayloadBuilder.Arguments(
                             (Constants.ToastDismissActionKey, bool.TrueString)))
-                    ],
+                    },
                     audioEvent: HeadlessNotificationPayloadBuilder.GetAudioEvent(
                         NotificationSettingsResolver.ResolveMail(preferencesService, null).Sound));
 
@@ -124,12 +125,13 @@ internal sealed class HeadlessNotificationBuilder(
     private async Task CreateHiddenMailSummaryNotificationAsync(int count, MailAccountPreferences? accountPreferences)
     {
         var payload = HeadlessNotificationPayloadBuilder.Build(
-            [NotificationContentRules.HiddenMailTitle, NotificationContentRules.ComposeHiddenMailText(count)],
+            new[] { NotificationContentRules.HiddenMailTitle, NotificationContentRules.ComposeHiddenMailText(count) },
             HeadlessNotificationPayloadBuilder.Arguments((Constants.ToastModeKey, Constants.ToastModeMail)),
-            [
+            new[]
+            {
                 (Translator.Buttons_Dismiss, HeadlessNotificationPayloadBuilder.Arguments(
                     (Constants.ToastDismissActionKey, bool.TrueString)))
-            ],
+            },
             audioEvent: HeadlessNotificationPayloadBuilder.GetAudioEvent(
                 NotificationSettingsResolver.ResolveMail(preferencesService, accountPreferences).Sound));
 
@@ -546,10 +548,11 @@ internal sealed class HeadlessNotificationBuilder(
             };
 
             var payload = HeadlessNotificationPayloadBuilder.Build(
-                [
+                new[]
+                {
                     Translator.Exception_AccountNeedsAttention_Title,
                     string.Format(Translator.Exception_AccountNeedsAttention_Message, account.Name)
-                ],
+                },
                 arguments,
                 buttons,
                 audioEvent: HeadlessNotificationPayloadBuilder.GetAudioEvent(NotificationSoundEvent.Default));
