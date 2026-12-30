@@ -589,7 +589,7 @@
 
   <Target Name="IncludeBackgroundSyncHostBuildOutput" AfterTargets="ResolveProjectReferences" Condition="'$(WinoIsReleaseBuild)' != 'true'">
     <Error Condition="!Exists('$(BackgroundSyncHostOutput)Wino.Mail.BackgroundSyncHost.exe')"
-           Text="BackgroundSyncHost project reference did not produce Wino.Mail.BackgroundSyncHost.exe." />
+           Text="BackgroundSyncHost build did not produce Wino.Mail.BackgroundSyncHost.exe." />
     <ItemGroup>
       <BackgroundSyncHostContent Include="$(BackgroundSyncHostOutput)**\*" />
       <Content Include="@(BackgroundSyncHostContent)"
@@ -599,7 +599,7 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="PublishBackgroundSyncHost" BeforeTargets="PrepareForBuild" Condition="'$(WinoIsReleaseBuild)' == 'true' and '$(GenerateAppxPackageOnBuild)' == 'true'>
+  <Target Name="PublishBackgroundSyncHost" BeforeTargets="PrepareForBuild" Condition="'$(WinoIsReleaseBuild)' == 'true' and '$(GenerateAppxPackageOnBuild)' == 'true'">
     <MSBuild Projects="$(MSBuildProjectDirectory)\..\Wino.Mail.BackgroundSyncHost\Wino.Mail.BackgroundSyncHost.csproj"
              Targets="Restore;Publish"
              Properties="Configuration=$(Configuration);Platform=$(Platform);RuntimeIdentifier=$(RuntimeIdentifier);SelfContained=false;PublishSingleFile=false;PublishTrimmed=false;PublishAot=false;WindowsAppSDKSelfContained=true;GenerateAppxPackageOnBuild=false;WindowsPackageType=None;PublishDir=$(BackgroundSyncHostOutput)"
