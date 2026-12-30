@@ -86,12 +86,17 @@
         metadata/path that survives into PackagingOutputs. Native runtime assets
         (WinAppSDK, WebView2, SQLite, MSAL) have no NearestTargetFramework.
       -->
+      <!--
+        Remove managed IL dependencies and the .NET runtime pack from the Native AOT WinUI payload only.
+        BackgroundSyncHost is a separate self-contained IL process in the same MSIX; it must retain
+        hostfxr.dll, hostpolicy.dll, CoreCLR, and its managed dependencies.
+      -->
       <PackagingOutputs Remove="@(PackagingOutputs)"
-                        Condition="'%(PackagingOutputs.Extension)' == '.dll' and '%(PackagingOutputs.NearestTargetFramework)' != ''" />
+                        Condition="'%(PackagingOutputs.Extension)' == '.dll' and '%(PackagingOutputs.NearestTargetFramework)' != '' and !$([System.String]::Copy('%(PackagingOutputs.TargetPath)').Contains('BackgroundSyncHost'))" />
       <PackagingOutputs Remove="@(PackagingOutputs)"
-                        Condition="'%(PackagingOutputs.Extension)' == '.dll' and $([System.String]::Copy('%(PackagingOutputs.FullPath)').Contains('\lib\net'))" />
+                        Condition="'%(PackagingOutputs.Extension)' == '.dll' and $([System.String]::Copy('%(PackagingOutputs.FullPath)').Contains('\lib\net')) and !$([System.String]::Copy('%(PackagingOutputs.TargetPath)').Contains('BackgroundSyncHost'))" />
       <PackagingOutputs Remove="@(PackagingOutputs)"
-                        Condition="$([System.String]::Copy('%(PackagingOutputs.FullPath)').Contains('\microsoft.netcore.app.runtime.win-'))" />
+                        Condition="$([System.String]::Copy('%(PackagingOutputs.FullPath)').Contains('\microsoft.netcore.app.runtime.win-')) and !$([System.String]::Copy('%(PackagingOutputs.TargetPath)').Contains('BackgroundSyncHost'))" />
 
       <!-- The linked directory contains IL inputs to ILC, never Native AOT runtime payload. -->
       <PackagingOutputs Remove="@(PackagingOutputs)"
