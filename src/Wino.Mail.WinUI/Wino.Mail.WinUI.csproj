@@ -621,7 +621,8 @@
     <Delete Files="@(_WinoBackgroundAiPayload)" />
 
     <ItemGroup>
-      <BackgroundSyncHostContent Include="$(BackgroundSyncHostOutput)**\*" />
+      <!-- PDB files are exported separately for the foreground app; host dependency PDBs are not runtime assets. -->
+      <BackgroundSyncHostContent Include="$(BackgroundSyncHostOutput)**\*" Exclude="$(BackgroundSyncHostOutput)**\*.pdb" />
       <Content Include="@(BackgroundSyncHostContent)"
                CopyToOutputDirectory="PreserveNewest"
                CopyToPublishDirectory="PreserveNewest"
