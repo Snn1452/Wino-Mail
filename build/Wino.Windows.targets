@@ -127,18 +127,21 @@
     <Error Condition="!Exists('$(BackgroundSyncHostOutput)hostpolicy.dll')"
            Text="BackgroundSyncHost publish output is missing hostpolicy.dll: $(BackgroundSyncHostOutput)hostpolicy.dll" />
     <ItemGroup>
-      <_WinoBackgroundSyncHostPackagePayload Include="$(BackgroundSyncHostOutput)**\*">
-        <TargetPath>BackgroundSyncHost\%(RecursiveDir)%(Filename)%(Extension)</TargetPath>
+      <!-- All other BackgroundSyncHost publish files are already present in PackagingOutputs.
+           The WinUI Native AOT filters remove only these two framework-host files. -->
+      <PackagingOutputs Include="$(BackgroundSyncHostOutput)hostfxr.dll">
+        <TargetPath>BackgroundSyncHost\hostfxr.dll</TargetPath>
         <OutputGroup>PublishItemsOutputGroupOutput</OutputGroup>
         <ProjectName>$(MSBuildProjectName)</ProjectName>
-      </_WinoBackgroundSyncHostPackagePayload>
-      <PackagingOutputs Remove="@(_WinoBackgroundSyncHostPackagePayload)"
-                        MatchOnMetadata="TargetPath"
-                        MatchOnMetadataOptions="PathLike" />
-      <PackagingOutputs Include="@(_WinoBackgroundSyncHostPackagePayload)" />
+      </PackagingOutputs>
+      <PackagingOutputs Include="$(BackgroundSyncHostOutput)hostpolicy.dll">
+        <TargetPath>BackgroundSyncHost\hostpolicy.dll</TargetPath>
+        <OutputGroup>PublishItemsOutputGroupOutput</OutputGroup>
+        <ProjectName>$(MSBuildProjectName)</ProjectName>
+      </PackagingOutputs>
     </ItemGroup>
     <Message Importance="High"
-             Text="Restored the full BackgroundSyncHost self-contained publish payload, including hostfxr.dll and hostpolicy.dll." />
+             Text="Restored BackgroundSyncHost hostfxr.dll and hostpolicy.dll after Native AOT payload filtering." />
   </Target>
 
 </Project>
