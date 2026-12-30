@@ -71,7 +71,73 @@ $signing = [pscustomobject]@{
 
 # Use the repository's actual Release build and MSIX packager. Only Azure signing is
 # replaced with this short-lived certificate; no feed or GitHub Release is published.
-$null = Invoke-ReleaseBuild $plan $tools $signing $null
+try {
+    $null = Invoke-ReleaseBuild $plan $tools $signing $null
+}
+catch {
+    # Preserve useful evidence from failed packaging runs. The release builder deliberately
+    # keeps its staging directory on failure so the exported payload and PRI can be inspected.
+    try {
+        $stagingRoot = Join-Path $releaseOutputRoot '.staging'
+        $staging = Get-ChildItem -LiteralPath $stagingRoot -Directory -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTimeUtc -Descending |
+            Select-Object -First 1
+
+        $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+        $hostPublishRoot = Join-Path $repositoryRoot 'src\Wino.Mail.WinUI\obj\x64\Release\BackgroundSyncHosts'
+        Write-Host "BackgroundSyncHost publish root: $hostPublishRoot"
+        if (Test-Path -LiteralPath $hostPublishRoot -PathType Container) {
+            $hostFiles = @(Get-ChildItem -LiteralPath $hostPublishRoot -File -Recurse)
+            Write-Host "BackgroundSyncHost publish file count: $($hostFiles.Count)"
+            foreach ($file in $hostFiles | Where-Object { $_.Name -match '^(Wino\.Mail\.BackgroundSyncHost|hostfxr|hostpolicy|coreclr|Itenso\.TimePeriod)' }) {
+                Write-Host ("Host publish file: {0}" -f [IO.Path]::GetRelativePath($hostPublishRoot, $file.FullName))
+            }
+        }
+        else {
+            Write-Warning 'The BackgroundSyncHost publish directory does not exist.'
+        }
+
+        if ($null -ne $staging) {
+            $exportRoot = Join-Path $staging.FullName 'exports\x64'
+            $payloadRoot = Join-Path $exportRoot 'payload'
+            $payloadList = Join-Path $exportRoot 'payload-paths.txt'
+            Write-Host "Release staging directory: $($staging.FullName)"
+            if (Test-Path -LiteralPath $payloadList -PathType Leaf) {
+                $hostPayloadPaths = @(Get-Content -LiteralPath $payloadList | Where-Object { $_ -like 'BackgroundSyncHost\*' })
+                Write-Host "Exported BackgroundSyncHost payload path count: $($hostPayloadPaths.Count)"
+                foreach ($relativePath in $hostPayloadPaths | Where-Object { $_ -match '(hostfxr|hostpolicy|coreclr|Itenso\.TimePeriod|Wino\.Mail\.BackgroundSyncHost)' }) {
+                    $payloadFile = Join-Path $payloadRoot $relativePath
+                    Write-Host ("Exported host payload: {0} (exists: {1})" -f $relativePath, (Test-Path -LiteralPath $payloadFile -PathType Leaf))
+                }
+            }
+            else {
+                Write-Warning 'The release payload-paths.txt file was not produced.'
+            }
+
+            $priDumpPath = Join-Path $staging.FullName 'Beta\pri\x64\before.xml'
+            if (Test-Path -LiteralPath $priDumpPath -PathType Leaf) {
+                [xml]$priDump = Get-Content -LiteralPath $priDumpPath -Raw
+                $priHostPaths = @(
+                    $priDump.SelectNodes("//*[local-name()='Candidate'][@type='Path']/*[local-name()='Value']") |
+                        ForEach-Object { $_.InnerText } |
+                        Where-Object { $_ -like 'BackgroundSyncHost\*' }
+                )
+                Write-Host "PRI BackgroundSyncHost path candidate count: $($priHostPaths.Count)"
+                foreach ($path in $priHostPaths | Where-Object { $_ -match '(hostfxr|hostpolicy|coreclr|Itenso\.TimePeriod|Wino\.Mail\.BackgroundSyncHost)' }) {
+                    Write-Host "PRI host path: $path"
+                }
+            }
+            else {
+                Write-Warning 'The original PRI dump was not produced.'
+            }
+        }
+    }
+    catch {
+        Write-Warning "Could not collect background-host packaging diagnostics: $($_.Exception.Message)"
+    }
+
+    throw
+}
 
 $releaseDir = Join-Path $plan.VersionRoot 'Beta'
 $bundlePath = Join-Path $releaseDir "$($plan.SideloadChannels[0].FolderName).msixbundle"
