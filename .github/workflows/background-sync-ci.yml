@@ -25,7 +25,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     concurrency:
-      group: beta-validation-native-aot-${{ github.ref }}
+      group: beta-validation-native-aot-${{ github.ref }}-${{ github.sha }}
       cancel-in-progress: true
     env:
       NUGET_CONFIG_PATH: ${{ github.workspace }}\\nuget.config
