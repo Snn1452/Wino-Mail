@@ -9,6 +9,15 @@
     <EnableBindingDiagnostics>true</EnableBindingDiagnostics>
   </PropertyGroup>
 
+  <!-- The headless synchronization host is a self-contained IL process, not a Native AOT or trimmed publish root. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Wino.Mail.BackgroundSyncHost'">
+    <IsAotCompatible>false</IsAotCompatible>
+    <IsTrimmable>false</IsTrimmable>
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>false</EnableAotAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+
   <!-- Task Manager and File Explorer read the icon inside the .exe, not the package logos. -->
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Wino.Mail.WinUI' or '$(MSBuildProjectName)' == 'Wino.NotificationHost' or '$(MSBuildProjectName)' == 'Wino.WidgetHost'">
     <ApplicationIcon>$(MSBuildThisFileDirectory)..\src\Wino.Mail.WinUI\Assets\Wino_Icon.ico</ApplicationIcon>
