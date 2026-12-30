@@ -132,11 +132,25 @@ public class SynchronizationManager : ISynchronizationManager, IRecipient<Accoun
         AnnouncedMessageIds announcedMessageIds, bool hasSynchronizedBefore)
     {
         // An unavailable native integration must not turn successful provider work into failed sync.
-        if (!notificationsEnabled) return;
+        var logger = Log.ForContext<SynchronizationManager>();
+        var downloadedMessages = result.DownloadedMessages?.ToList() ?? [];
+        if (!notificationsEnabled)
+        {
+            if (downloadedMessages.Count > 0)
+                logger.Information("Skipping {DownloadedCount} downloaded mail notifications for account {AccountId}; platform notifications are disabled.",
+                    downloadedMessages.Count, account.Id);
+            return;
+        }
 
-        var newMessages = GetNotifiableMessages(result.DownloadedMessages, account, hasSynchronizedBefore)
+        var notifiableMessages = GetNotifiableMessages(downloadedMessages, account, hasSynchronizedBefore);
+        var newMessages = notifiableMessages
             .Where(message => string.IsNullOrEmpty(message.MessageId) || announcedMessageIds.TryAdd(account.Id, message.MessageId))
             .ToList();
+
+        if (downloadedMessages.Count > 0)
+            logger.Information("Mail notifications for account {AccountId}: {DownloadedCount} downloaded, {EligibleCount} eligible after account-age filtering, {PendingCount} after Message-ID deduplication.",
+                account.Id, downloadedMessages.Count, notifiableMessages.Count, newMessages.Count);
+
         if (newMessages.Count > 0)
             await notifications.CreateNotificationsAsync(newMessages).ConfigureAwait(false);
 

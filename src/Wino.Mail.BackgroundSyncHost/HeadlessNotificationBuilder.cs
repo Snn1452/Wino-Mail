@@ -45,26 +45,48 @@ internal sealed class HeadlessNotificationBuilder(
         {
             var accounts = await accountService.GetAccountsAsync().ConfigureAwait(false);
             var notifications = new List<(MailCopy Mail, MailAccountPreferences? Preferences)>();
+            var downloadedCount = 0;
+            var missingMailCount = 0;
+            var disabledCount = 0;
+            var outsideScopeCount = 0;
 
             foreach (var downloadedMail in downloadedMailItems ?? [])
             {
+                downloadedCount++;
                 try
                 {
                     var mail = await mailService.GetSingleMailItemAsync(downloadedMail.UniqueId).ConfigureAwait(false);
                     if (mail is null)
+                    {
+                        missingMailCount++;
                         continue;
+                    }
 
                     var account = accounts.FirstOrDefault(candidate => candidate.Id == mail.AssignedFolder?.MailAccountId);
                     var settings = NotificationSettingsResolver.ResolveMail(preferencesService, account?.Preferences);
+                    if (!settings.IsEnabled)
+                    {
+                        disabledCount++;
+                        continue;
+                    }
 
-                    if (settings.IsEnabled && NotificationContentRules.IsWithinNotificationScope(mail, settings))
-                        notifications.Add((mail, account?.Preferences));
+                    if (!NotificationContentRules.IsWithinNotificationScope(mail, settings))
+                    {
+                        outsideScopeCount++;
+                        continue;
+                    }
+
+                    notifications.Add((mail, account?.Preferences));
                 }
                 catch (Exception ex)
                 {
                     Log.Error(ex, "Background notification preparation failed for mail {MailUniqueId}", downloadedMail.UniqueId);
                 }
             }
+
+            if (downloadedCount > 0)
+                Log.Information("Background mail notification evaluation: {DownloadedCount} downloaded, {EligibleCount} eligible, {MissingMailCount} unavailable, {DisabledCount} disabled, {OutsideScopeCount} outside notification scope.",
+                    downloadedCount, notifications.Count, missingMailCount, disabledCount, outsideScopeCount);
 
             if (notifications.Count == 0)
                 return;
@@ -592,6 +614,8 @@ internal sealed class HeadlessNotificationBuilder(
         await notificationHostClient
             .ShowAsync(application, notification)
             .ConfigureAwait(false);
+
+        Log.Information("Background {NotificationApplication} toast submitted to Windows.", application);
     }
 
     private async Task UpdateBadgeAsync()
