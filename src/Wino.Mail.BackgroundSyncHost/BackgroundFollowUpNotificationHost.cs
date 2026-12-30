@@ -7,6 +7,7 @@ using Serilog;
 using Wino.Core.Domain.Enums;
 using Wino.Core.Domain.Interfaces;
 using Wino.Core.Domain.Messaging.UI;
+using Wino.Platform.Windows.Services;
 
 namespace Wino.Mail.BackgroundSyncHost;
 
