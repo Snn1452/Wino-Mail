@@ -1,0 +1,270 @@
+name: Publish signed Windows Release
+
+on:
+  push:
+    tags:
+      - 'beta/v*'
+      - 'sideload/v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, install-test, and publish signed Windows Release
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Set up the repository-pinned .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.100
+
+      - name: Validate tag and import the persistent signing identity
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINO_RELEASE_SIGNING_PFX_BASE64: ${{ secrets.WINO_RELEASE_SIGNING_PFX_BASE64 }}
+          WINO_RELEASE_SIGNING_PFX_PASSWORD: ${{ secrets.WINO_RELEASE_SIGNING_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINO_RELEASE_SIGNING_PFX_BASE64) -or
+              [string]::IsNullOrWhiteSpace($env:WINO_RELEASE_SIGNING_PFX_PASSWORD)) {
+            throw 'Persistent Release signing secrets are missing. Run scripts/release/windows/Initialize-ReleaseSigning.ps1 once from Windows.'
+          }
+
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -match '^beta/v(?<Version>[0-9]+\.[0-9]+\.[0-9]+\.0)$') {
+            $channel = 'Beta'
+          }
+          elseif ($tag -match '^sideload/v(?<Version>[0-9]+\.[0-9]+\.[0-9]+\.0)$') {
+            $channel = 'Sideload'
+          }
+          else {
+            throw "Unsupported Release tag: $tag. Expected beta/vX.Y.Z.0 or sideload/vX.Y.Z.0."
+          }
+          $version = $Matches.Version
+          $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
+          if ([string]$manifest.Package.Identity.Version -cne $version) {
+            throw "Tag version $version does not match Package.appxmanifest version $($manifest.Package.Identity.Version)."
+          }
+
+          $betaProfile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Beta.json' -Raw | ConvertFrom-Json
+          $sideloadProfile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Sideload.json' -Raw | ConvertFrom-Json
+          if ([string]$betaProfile.Publisher -cne [string]$sideloadProfile.Publisher) {
+            throw 'Beta and Sideload Publisher values differ. A shared persistent release signer cannot be used.'
+          }
+          $profile = if ($channel -eq 'Beta') { $betaProfile } else { $sideloadProfile }
+
+          $existingRelease = @(& gh release view $tag --repo $env:GITHUB_REPOSITORY 2>&1)
+          if ($LASTEXITCODE -eq 0) {
+            throw "Release $tag already exists. Existing Release assets are immutable; no assets will be overwritten."
+          }
+
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'WinoMail_ReleaseSigning.pfx'
+          $pfxBytes = [Convert]::FromBase64String($env:WINO_RELEASE_SIGNING_PFX_BASE64)
+          [IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+          $password = ConvertTo-SecureString $env:WINO_RELEASE_SIGNING_PFX_PASSWORD -AsPlainText -Force
+          $certificates = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation 'Cert:\CurrentUser\My' -Password $password -Exportable)
+          Remove-Item -LiteralPath $pfxPath -Force
+          $env:WINO_RELEASE_SIGNING_PFX_BASE64 = $null
+          $env:WINO_RELEASE_SIGNING_PFX_PASSWORD = $null
+          if ($certificates.Count -ne 1) { throw "Expected one persistent Release signing certificate, imported $($certificates.Count)." }
+          $certificate = $certificates[0]
+          if (-not $certificate.HasPrivateKey -or $certificate.Subject -cne [string]$profile.Publisher) {
+            throw 'The imported Release signer does not have a private key or its Subject differs from the package Publisher.'
+          }
+          if ($certificate.NotAfter -le (Get-Date).AddDays(30)) {
+            throw "The persistent Release signing certificate expires too soon: $($certificate.NotAfter.ToString('u')). Rotate it before publishing."
+          }
+          if (@($certificate.EnhancedKeyUsageList | Where-Object { $_.ObjectId -eq '1.3.6.1.5.5.7.3.3' }).Count -eq 0) {
+            throw 'The persistent Release signing certificate is missing the Code Signing EKU.'
+          }
+
+          $publicCertificatePath = Join-Path $env:RUNNER_TEMP 'WinoMail_ReleaseSigning.cer'
+          Export-Certificate -Cert $certificate -FilePath $publicCertificatePath -Type CERT -Force | Out-Null
+          Import-Certificate -FilePath $publicCertificatePath -CertStoreLocation 'Cert:\CurrentUser\TrustedPeople' -ErrorAction Stop | Out-Null
+
+          "RELEASE_CHANNEL=$channel" >> $env:GITHUB_ENV
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+          "CERT_SUBJECT=$($certificate.Subject)" >> $env:GITHUB_ENV
+          "CERT_NOT_AFTER=$($certificate.NotAfter.ToUniversalTime().ToString('o'))" >> $env:GITHUB_ENV
+          Write-Host "Validated $channel $version."
+          Write-Host "Persistent signer thumbprint: $($certificate.Thumbprint)"
+          Write-Host "Signer valid through: $($certificate.NotAfter.ToString('u'))"
+
+      - name: Build the Release using the persistent signer and timestamp service
+        id: build
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tests/scripts/Build-ReleaseChannelBundle.ps1 -Channel $env:RELEASE_CHANNEL -CertificateThumbprint $env:CERT_THUMBPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'Signed Release build failed.' }
+
+      - name: Inventory the final MSIXBundle
+        shell: pwsh
+        env:
+          RELEASE_DIRECTORY: ${{ steps.build.outputs.release_directory }}
+          BUNDLE_PATH: ${{ steps.build.outputs.bundle }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inventory = Join-Path $env:RELEASE_DIRECTORY 'package-content-inventory.csv'
+          pwsh -NoProfile -File tests/scripts/Write-SideloadPackageInventory.ps1 -BundlePath $env:BUNDLE_PATH -OutputPath $inventory
+          if ($LASTEXITCODE -ne 0) { throw 'The final Release package inventory failed validation.' }
+
+      - name: Install-test the exact signed Release package
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tests/scripts/Test-ReleaseChannelBackgroundSyncHost.ps1 -Channel $env:RELEASE_CHANNEL -CertificateThumbprint $env:CERT_THUMBPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'The signed Release package failed installation or BackgroundSyncHost runtime tests.' }
+
+      - name: Verify signing and prepare the installer archive
+        id: archive
+        shell: pwsh
+        env:
+          RELEASE_DIRECTORY: ${{ steps.build.outputs.release_directory }}
+          BUNDLE_PATH: ${{ steps.build.outputs.bundle }}
+          CERTIFICATE_PATH: ${{ steps.build.outputs.certificate }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signature = Get-AuthenticodeSignature -LiteralPath $env:BUNDLE_PATH
+          if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or
+              $signature.SignerCertificate.Thumbprint -cne $env:CERT_THUMBPRINT -or
+              $null -eq $signature.TimeStamperCertificate) {
+            throw 'The exact tested bundle must have a valid persistent signature and trusted timestamp.'
+          }
+
+          $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
+          $profilePath = Join-Path 'scripts/release/windows/profiles' "$env:RELEASE_CHANNEL.json"
+          $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+          $bundleHash = (Get-FileHash -LiteralPath $env:BUNDLE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          $certificateHash = (Get-FileHash -LiteralPath $env:CERTIFICATE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
+          $bundleSize = (Get-Item -LiteralPath $env:BUNDLE_PATH).Length
+          $metadata = [ordered]@{
+            SchemaVersion = 1
+            Channel = $env:RELEASE_CHANNEL
+            Tag = $env:RELEASE_TAG
+            CommitSha = $env:GITHUB_SHA
+            PackageName = [string]$profile.PackageName
+            PackageFamilyName = '{0}_7rjpmfvdmr0e4' -f [string]$profile.PackageName
+            Publisher = [string]$profile.Publisher
+            PackageVersion = [string]$manifest.Package.Identity.Version
+            Architecture = 'x64'
+            BundleFile = [IO.Path]::GetFileName($env:BUNDLE_PATH)
+            BundleSizeBytes = $bundleSize
+            BundleSha256 = $bundleHash
+            CertificateFile = [IO.Path]::GetFileName($env:CERTIFICATE_PATH)
+            CertificateThumbprint = $env:CERT_THUMBPRINT
+            CertificateSha256 = $certificateHash
+            CertificateNotAfterUtc = $env:CERT_NOT_AFTER
+            TimestampAuthoritySubject = $signature.TimeStamperCertificate.Subject
+            TimestampAuthorityNotAfterUtc = $signature.TimeStamperCertificate.NotAfter.ToUniversalTime().ToString('o')
+            SignedAtUtc = [DateTime]::UtcNow.ToString('o')
+          }
+          $metadataPath = Join-Path $env:RELEASE_DIRECTORY 'artifact-metadata.json'
+          $metadata | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $metadataPath -Encoding utf8
+
+          $inventory = Join-Path $env:RELEASE_DIRECTORY 'package-content-inventory.csv'
+          $installerScript = Join-Path $env:GITHUB_WORKSPACE 'scripts/release/windows/Install-WinoMailRelease.ps1'
+          $archiveRoot = Join-Path $env:RUNNER_TEMP 'WinoMail Release Installer'
+          if (Test-Path -LiteralPath $archiveRoot) { Remove-Item -LiteralPath $archiveRoot -Recurse -Force }
+          $null = New-Item -ItemType Directory -Path $archiveRoot -Force
+          Copy-Item -LiteralPath $env:BUNDLE_PATH -Destination $archiveRoot
+          Copy-Item -LiteralPath $env:CERTIFICATE_PATH -Destination $archiveRoot
+          Copy-Item -LiteralPath $metadataPath -Destination $archiveRoot
+          Copy-Item -LiteralPath $inventory -Destination $archiveRoot
+          Copy-Item -LiteralPath $installerScript -Destination $archiveRoot
+          $readme = @(
+            "Wino Mail $env:RELEASE_CHANNEL $env:RELEASE_VERSION"
+            ''
+            'Download this archive and extract it to a folder.'
+            'If this is the first install and the certificate is not trusted yet, open PowerShell as Administrator. Later updates can run in a normal PowerShell window.'
+            '  pwsh -NoProfile -ExecutionPolicy Bypass -File .\Install-WinoMailRelease.ps1'
+            ''
+            'The installer imports the included public certificate once, verifies the bundle and timestamp,'
+            'and updates the matching Wino package family in place. It never removes the installed app.'
+            'Beta and Sideload are separate app families and do not share application data.'
+          ) -join [Environment]::NewLine
+          Set-Content -LiteralPath (Join-Path $archiveRoot 'README-install.txt') -Value $readme -Encoding utf8
+
+          $dependenciesSource = Join-Path $env:RELEASE_DIRECTORY 'Dependencies'
+          if (Test-Path -LiteralPath $dependenciesSource -PathType Container) {
+            Copy-Item -LiteralPath $dependenciesSource -Destination $archiveRoot -Recurse
+          }
+          $installerArchive = Join-Path $env:RUNNER_TEMP "WinoMail_$($env:RELEASE_CHANNEL)_$($env:RELEASE_VERSION)_Install.zip"
+          if (Test-Path -LiteralPath $installerArchive) { Remove-Item -LiteralPath $installerArchive -Force }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($archiveRoot, $installerArchive, [IO.Compression.CompressionLevel]::NoCompression, $false)
+
+          $checksumPath = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
+          $bundleLine = '{0}  {1}' -f $bundleHash, (Split-Path -Leaf $env:BUNDLE_PATH)
+          $archiveHash = (Get-FileHash -LiteralPath $installerArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+          $archiveLine = '{0}  {1}' -f $archiveHash, (Split-Path -Leaf $installerArchive)
+          Set-Content -LiteralPath $checksumPath -Value @($bundleLine, $archiveLine) -Encoding ascii
+
+          "installer_archive=$installerArchive" >> $env:GITHUB_OUTPUT
+          "metadata=$metadataPath" >> $env:GITHUB_OUTPUT
+          "inventory=$inventory" >> $env:GITHUB_OUTPUT
+          "checksums=$checksumPath" >> $env:GITHUB_OUTPUT
+          Write-Host "Verified bundle: $bundleHash ($bundleSize bytes)"
+          Write-Host "Installer archive: $archiveHash"
+
+      - name: Publish the immutable GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_PATH: ${{ steps.build.outputs.bundle }}
+          CERTIFICATE_PATH: ${{ steps.build.outputs.certificate }}
+          INSTALLER_ARCHIVE: ${{ steps.archive.outputs.installer_archive }}
+          METADATA_PATH: ${{ steps.archive.outputs.metadata }}
+          INVENTORY_PATH: ${{ steps.archive.outputs.inventory }}
+          CHECKSUMS_PATH: ${{ steps.archive.outputs.checksums }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $title = "Wino Mail $env:RELEASE_CHANNEL $env:RELEASE_VERSION"
+          $assets = @($env:BUNDLE_PATH, $env:CERTIFICATE_PATH, $env:INSTALLER_ARCHIVE, $env:METADATA_PATH, $env:INVENTORY_PATH, $env:CHECKSUMS_PATH)
+          foreach ($asset in $assets) {
+            if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Release asset is missing: $asset" }
+          }
+
+          $notesPath = Join-Path 'release-notes' "$(([version]$env:RELEASE_VERSION).ToString(3)).md"
+          if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
+            $notes = Get-Content -LiteralPath $notesPath -Raw
+            $notes = [regex]::Replace($notes, '(?s)^---\r?\n.*?\r?\n---\r?\n', '')
+          }
+          else {
+            $notes = "Wino Mail $env:RELEASE_CHANNEL $env:RELEASE_VERSION for Windows x64."
+          }
+          $notes += [Environment]::NewLine + [Environment]::NewLine + 'The installer archive contains the public certificate, integrity metadata, dependencies, and an in-place installer. It does not uninstall the existing package.'
+          $releaseArgs = @('release', 'create', $env:RELEASE_TAG, '--repo', $env:GITHUB_REPOSITORY, '--title', $title, '--notes', $notes, '--verify-tag')
+          if ($env:RELEASE_CHANNEL -eq 'Beta') { $releaseArgs += '--prerelease' }
+          $releaseArgs += $assets
+          & gh @releaseArgs
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release $env:RELEASE_TAG could not be published." }
+
+          $release = & gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json tagName,name,isPrerelease,assets
+          if ($LASTEXITCODE -ne 0) { throw 'The new Release could not be read back after publication.' }
+          $release | Write-Host
+
+      - name: Remove runner signing material
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:CERT_THUMBPRINT) {
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+              Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue |
+                Where-Object Thumbprint -eq $env:CERT_THUMBPRINT |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            }
+          }
+          Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'WinoMail_ReleaseSigning.pfx') -Force -ErrorAction SilentlyContinue
