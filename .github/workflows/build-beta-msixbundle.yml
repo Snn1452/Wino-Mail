@@ -60,6 +60,7 @@ jobs:
           Write-Host "Package: WinoMail.Beta 2.2.23.0 x64"
 
       - name: Build the fork's Beta MSIXBundle using its release pipeline
+        id: build
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -72,6 +73,7 @@ jobs:
           $releaseDirectory = Join-Path (Join-Path (Join-Path $env:RUNNER_TEMP 'Wino Beta Test Releases') $env:PACKAGE_VERSION) 'Beta'
           $bundle = Join-Path $releaseDirectory "WinoMail_Beta_$env:PACKAGE_VERSION.msixbundle"
           $certificate = Join-Path $releaseDirectory 'WinoMail_Beta_TestCertificate.cer'
+          $inventory = Join-Path $releaseDirectory 'package-content-inventory.csv'
 
           foreach ($file in @($bundle, $certificate)) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
@@ -88,48 +90,63 @@ jobs:
           "BUNDLE_PATH=$bundle" >> $env:GITHUB_ENV
           "CERTIFICATE_PATH=$certificate" >> $env:GITHUB_ENV
           "RELEASE_DIRECTORY=$releaseDirectory" >> $env:GITHUB_ENV
+          "INVENTORY_PATH=$inventory" >> $env:GITHUB_ENV
           Write-Host "Fork bundle size: $((Get-Item -LiteralPath $bundle).Length) bytes"
           Write-Host "Fork bundle SHA-256: $((Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash)"
 
-      - name: Install and verify the exact existing Beta package family
+      - name: Inventory package contents and enforce the existing 270 MB limit
+        id: inventory
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Import-Certificate -FilePath $env:CERTIFICATE_PATH -CertStoreLocation 'Cert:\CurrentUser\TrustedPeople' | Out-Null
-
-          $dependencyDirectory = Join-Path $env:RELEASE_DIRECTORY 'Dependencies'
-          $dependencies = @()
-          if (Test-Path -LiteralPath $dependencyDirectory -PathType Container) {
-            $dependencies = @(
-              Get-ChildItem -LiteralPath $dependencyDirectory -File -Recurse |
-                Where-Object { $_.Extension -in @('.appx', '.msix') } |
-                Select-Object -ExpandProperty FullName
-            )
+          $inventoryScript = Join-Path $env:GITHUB_WORKSPACE 'tests/scripts/Write-BetaPackageInventory.ps1'
+          pwsh -NoProfile -File $inventoryScript -BundlePath $env:BUNDLE_PATH -OutputPath $env:INVENTORY_PATH -MaximumBundleBytes 270000000
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Package inventory failed or the MSIXBundle exceeds the existing 270,000,000-byte limit.'
           }
 
-          if ($dependencies.Count -gt 0) {
-            Add-AppxPackage -Path $env:BUNDLE_PATH -DependencyPath $dependencies -ForceApplicationShutdown -ErrorAction Stop
-          } else {
-            Add-AppxPackage -Path $env:BUNDLE_PATH -ForceApplicationShutdown -ErrorAction Stop
+      - name: Install the package and test BackgroundSyncHost activation and runtime handoff
+        id: runtime-test
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $testScript = Join-Path $env:GITHUB_WORKSPACE 'tests/scripts/Test-Beta-BackgroundSyncHost.ps1'
+          pwsh -NoProfile -File $testScript -PackageName 'WinoMail.Beta' -CertificateThumbprint $env:CERT_THUMBPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'BackgroundSyncHost package installation or runtime handoff tests failed.' }
+
+      - name: Retain package inventory even when validation fails
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinoMail-Beta-2.2.23.0-package-inventory
+          path: ${{ env.INVENTORY_PATH }}
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Require package size and runtime checks to pass
+        if: always()
+        shell: pwsh
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          INVENTORY_OUTCOME: ${{ steps.inventory.outcome }}
+          RUNTIME_TEST_OUTCOME: ${{ steps.runtime-test.outcome }}
+        run: |
+          $checks = [ordered]@{
+            'MSIXBundle build' = $env:BUILD_OUTCOME
+            '270,000,000-byte package limit and inventory' = $env:INVENTORY_OUTCOME
+            'BackgroundSyncHost install and runtime handoff' = $env:RUNTIME_TEST_OUTCOME
           }
 
-          $package = Get-AppxPackage -Name 'WinoMail.Beta' |
-            Where-Object { $_.Version -eq [version]'2.2.23.0' } |
-            Select-Object -First 1
-          if ($null -eq $package) { throw 'Windows did not install WinoMail.Beta 2.2.23.0.' }
-          if ([string]$package.PackageFamilyName -cne 'WinoMail.Beta_7rjpmfvdmr0e4') {
-            throw "Package family mismatch: $($package.PackageFamilyName). This would not upgrade the current 2.2.11 installation."
+          foreach ($check in $checks.GetEnumerator()) {
+            Write-Host "$($check.Key): $($check.Value)"
+            if ($check.Value -cne 'success') {
+              throw "$($check.Key) did not pass. No installable bundle will be published as an artifact."
+            }
           }
-          if ([string]$package.Architecture -cne 'X64') {
-            throw "Architecture mismatch: $($package.Architecture)."
-          }
-
-          $installedManifest = Get-AppxPackageManifest -Package $package
-          if ([string]$installedManifest.Package.Identity.Publisher -cne $env:PACKAGE_PUBLISHER) {
-            throw 'The installed Beta Publisher does not match the existing package identity.'
-          }
-          Write-Host "Installed and verified: $($package.PackageFullName)"
-          Write-Host "Existing package family preserved: $($package.PackageFamilyName)"
 
       - name: Create artifact provenance metadata
         shell: pwsh
@@ -155,7 +172,7 @@ jobs:
 
           "METADATA_PATH=$metadataPath" >> $env:GITHUB_ENV
 
-      - name: Upload only the fork's installable Beta bundle
+      - name: Upload only the fork's verified installable Beta bundle
         uses: actions/upload-artifact@v4
         with:
           name: WinoMail-Beta-2.2.23.0-fork-x64
@@ -176,7 +193,7 @@ jobs:
             Remove-AppxPackage -ErrorAction SilentlyContinue
 
           if ($env:CERT_THUMBPRINT) {
-            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople', 'Cert:\LocalMachine\TrustedPeople')) {
               Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue |
                 Where-Object Thumbprint -eq $env:CERT_THUMBPRINT |
                 Remove-Item -Force -ErrorAction SilentlyContinue
