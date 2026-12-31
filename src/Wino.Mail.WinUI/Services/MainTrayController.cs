@@ -12,6 +12,7 @@ using Wino.Core.Domain.Enums;
 using Wino.Core.Domain.Interfaces;
 using Wino.Core.Domain.Models;
 using Wino.Mail.WinUI.Services.Companion;
+using Wino.Mail.WinUI.Services.Mcp;
 using Wino.Mail.WinUI.Services.Voice;
 using Wino.Mail.ViewModels.Companion;
 using Wino.Mail.ViewModels.Voice;
@@ -24,13 +25,16 @@ internal sealed class MainTrayController
     private readonly NativeTrayIcon _icon;
     private readonly ICompanionService _companion;
     private readonly Func<Task> _openMail;
-    private readonly Func<Task> _openCalendar;
+    private readonly Func<WinoApplicationMode, Task> _openMode;
     private readonly Func<Task> _exit;
     private readonly IAppModeReadinessService _appModeReadinessService;
     private readonly VoiceAssistantActivation _voiceActivation;
+    private readonly McpApprovalService? _approvals;
     private VoiceBubbleService? _voice;
     private CancellationTokenSource? _pendingToggle;
     private volatile bool _isCalendarModeVisible = true;
+    private volatile bool _isPeopleModeVisible = true;
+    private volatile bool _isTasksModeVisible = true;
     private bool _isCompanionEnabled;
     private bool _isHotKeyEnabled;
     private HotKeyGesture _hotKey = HotKeyGesture.Default;
@@ -39,14 +43,14 @@ internal sealed class MainTrayController
         INativeAppService nativeAppService,
         DateTimeOffset sessionStartedAtUtc,
         CompanionNavigationCallbacks navigation,
-        Func<Task> openMail, Func<Task> openCalendar, Func<Task> exit)
+        Func<Task> openMail, Func<WinoApplicationMode, Task> openMode, Func<Task> exit)
     {
         _openMail = openMail;
-        _openCalendar = openCalendar;
+        _openMode = openMode;
         _exit = exit;
         _appModeReadinessService = services.GetRequiredService<IAppModeReadinessService>();
         _appModeReadinessService.ReadinessInvalidated += AppModeReadinessInvalidated;
-        _ = RefreshCalendarModeVisibilityAsync();
+        _ = RefreshModeMenuVisibilityAsync();
         _icon = new NativeTrayIcon(
             dispatcher,
             Path.Combine(AppContext.BaseDirectory, "Assets", "Wino_Icon.ico"),
@@ -79,6 +83,15 @@ internal sealed class MainTrayController
             () => CreateVoice(services, dispatcher, nativeAppService),
             DisposeVoice);
         _voiceActivation.Start();
+
+        try
+        {
+            _approvals = new McpApprovalService(services, dispatcher, nativeAppService, () => _icon.TryGetIconRect(out var rect) ? rect : null);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to create the approval window of the MCP server. AI apps can only read.");
+        }
     }
 
     private void CreateVoice(IServiceProvider services, DispatcherQueue dispatcher, INativeAppService nativeAppService)
@@ -141,6 +154,7 @@ internal sealed class MainTrayController
         _icon.TaskbarRecreated -= TrayIconTaskbarRecreated;
         _appModeReadinessService.ReadinessInvalidated -= AppModeReadinessInvalidated;
         _voiceActivation.Dispose();
+        _approvals?.Dispose();
         await _companion.ShutdownAsync();
         _icon.Dispose();
     }
@@ -194,12 +208,14 @@ internal sealed class MainTrayController
         await _openMail();
     }
 
-    private void AppModeReadinessInvalidated(object? sender, EventArgs e) => _ = RefreshCalendarModeVisibilityAsync();
+    private void AppModeReadinessInvalidated(object? sender, EventArgs e) => _ = RefreshModeMenuVisibilityAsync();
 
-    private async Task RefreshCalendarModeVisibilityAsync()
+    private async Task RefreshModeMenuVisibilityAsync()
     {
         var visibility = await _appModeReadinessService.GetVisibilityAsync();
         _isCalendarModeVisible = visibility.IsVisible(WinoApplicationMode.Calendar);
+        _isPeopleModeVisible = visibility.IsVisible(WinoApplicationMode.Contacts);
+        _isTasksModeVisible = visibility.IsVisible(WinoApplicationMode.Tasks);
     }
 
     private IReadOnlyList<NativeTrayIcon.NativeTrayMenuItem> BuildMenu()
@@ -212,9 +228,13 @@ internal sealed class MainTrayController
         };
 
         if (_isCalendarModeVisible)
-        {
-            items.Add(new(Translator.SystemTrayMenu_ShowWinoCalendar, _openCalendar));
-        }
+            items.Add(new(Translator.SystemTrayMenu_ShowWinoCalendar, () => _openMode(WinoApplicationMode.Calendar)));
+
+        if (_isPeopleModeVisible)
+            items.Add(new(Translator.SystemTrayMenu_ShowWinoPeople, () => _openMode(WinoApplicationMode.Contacts)));
+
+        if (_isTasksModeVisible)
+            items.Add(new(Translator.SystemTrayMenu_ShowWinoToDo, () => _openMode(WinoApplicationMode.Tasks)));
 
         items.Add(NativeTrayIcon.NativeTrayMenuItem.Separator());
         items.Add(new(Translator.SystemTrayMenu_ExitWino, _exit));

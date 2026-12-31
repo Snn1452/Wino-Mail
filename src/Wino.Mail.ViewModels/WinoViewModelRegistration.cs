@@ -122,6 +122,8 @@ public static class WinoViewModelRegistration
         services.AddTransient<ApplicationThemeEditorPageViewModel>();
         services.AddTransient<PrivacySecurityPageViewModel>();
         services.AddTransient<AppLockPageViewModel>();
+        services.AddTransient<Mcp.McpServerSettingsViewModel>();
+        services.AddTransient<Mcp.McpApprovalViewModel>();
         services.AddTransient<VoiceControlSettingsPageViewModel>();
         services.AddTransient<VoiceBrainPageViewModel>();
         services.AddTransient<RemoteContentRulesPageViewModel>();
@@ -135,6 +137,8 @@ public static class WinoViewModelRegistration
         services.AddTransient<AccountUnreadBadgePageViewModel>();
         services.AddTransient<KeyboardShortcutsPageViewModel>();
         services.AddTransient<CommandPalette.CommandPaletteSettingsPageViewModel>();
+        services.AddTransient<DeviceAi.OnDeviceAiSettingsViewModel>();
+        services.AddTransient<AiFeaturesPageViewModel>();
         services.AddTransient<AccessibilityPageViewModel>();
         services.AddSingleton<AccessibilityAnnouncements>();
         services.AddSingleton<AccessibilityModeOffer>();
@@ -165,6 +169,7 @@ public static class WinoViewModelRegistration
         services.AddSingleton<AutomaticReplyNoticeDismissals>();
         services.AddTransient<MailFilterEditorPageViewModel>();
         services.AddTransient<VirtualFoldersPageViewModel>();
+        services.AddTransient<MailingListsPageViewModel>();
         services.AddTransient<VirtualFolderEditorPageViewModel>();
         services.AddTransient<EmailTemplatesPageViewModel>();
         services.AddTransient<CreateEmailTemplatePageViewModel>();

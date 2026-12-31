@@ -17,8 +17,6 @@ namespace Wino.Mail.WinUI.Activation;
 
 internal sealed class AppActivationHandler
 {
-    private const string ToggleDefaultModeLaunchArgument = "--mode=toggle-default";
-
     private readonly IAppActivationHandlerHost _host;
     private readonly AppNotificationHandler _notificationHandler;
 
@@ -113,7 +111,23 @@ internal sealed class AppActivationHandler
                 MailToUri: mailToUri);
         }
 
-        // Calendar, To Do and People entries and file launches open their mode in the shell, which needs an account.
+        var fileMode = WinoApplicationMode.Mail;
+        string[] filePaths = [];
+        var isFileActivation = activationArgs != null &&
+                               SecondaryEntryBootstrapActivation.TryGetSupportedFileActivation(activationArgs, out fileMode, out filePaths);
+
+        // A message file opens in its own window, which needs no account.
+        if (isFileActivation && fileMode == WinoApplicationMode.Mail)
+        {
+            return new LaunchActivationRoute(
+                AppActivationPath.FileImport,
+                launchArgs,
+                activationArgs,
+                ActivationMode: fileMode,
+                FilePaths: filePaths);
+        }
+
+        // Calendar, To Do and People entries and their files open their mode in the shell, which needs an account.
         if (!_host.HasConfiguredAccounts)
         {
             Program.TryConsumePendingBootstrapActivation(out _);
@@ -130,11 +144,7 @@ internal sealed class AppActivationHandler
                 PendingBootstrapActivation: pendingBootstrapActivation);
         }
 
-        if (activationArgs != null &&
-            SecondaryEntryBootstrapActivation.TryGetSupportedFileActivation(
-                activationArgs,
-                out var fileMode,
-                out var filePaths))
+        if (isFileActivation)
         {
             return new LaunchActivationRoute(
                 AppActivationPath.FileImport,
@@ -403,6 +413,9 @@ internal sealed class AppActivationHandler
         if (args.Kind == ExtendedActivationKind.Launch &&
             args.Data is ILaunchActivatedEventArgs launchArgs)
         {
+            // Read before the toast check, so a toast clicked with Ctrl never leaves the request for the next launch.
+            var openInOwnWindow = Program.TryConsumeOwnWindowRequest();
+
             if (ToastActivationResolver.TryParse(launchArgs.Arguments, out var launchToastArguments))
             {
                 return new RedirectedActivationRoute(
@@ -423,11 +436,6 @@ internal sealed class AppActivationHandler
                 shellActivationTileId = redirectedLaunchActivation.TileId ?? shellActivationTileId;
             }
 
-            if (Program.TryConsumeRedirectedAlternateModeOverride())
-            {
-                launchArguments = AppendLaunchArgument(launchArguments, ToggleDefaultModeLaunchArgument);
-            }
-
             activationMode = AppModeActivationResolver.Resolve(
                 launchArguments,
                 shellActivationTileId,
@@ -441,7 +449,8 @@ internal sealed class AppActivationHandler
                 activationMode,
                 shouldActivateWindow,
                 ShellActivationArguments: launchArguments,
-                ShellActivationTileId: shellActivationTileId);
+                ShellActivationTileId: shellActivationTileId,
+                OpenInOwnWindow: openInOwnWindow);
         }
 
         if (TryResolveActivationMode(args, activationMode, out var redirectedMode))
@@ -602,13 +611,6 @@ internal sealed class AppActivationHandler
 
     private static IDictionary<string, string>? CopyUserInput(IDictionary<string, string>? userInput)
         => userInput == null ? null : new Dictionary<string, string>(userInput);
-
-    private static string AppendLaunchArgument(string? launchArguments, string launchArgument)
-    {
-        return string.IsNullOrWhiteSpace(launchArguments)
-            ? launchArgument
-            : $"{launchArguments} {launchArgument}";
-    }
 
     private static string EnsureModeLaunchArgument(string? launchArguments, WinoApplicationMode mode)
     {

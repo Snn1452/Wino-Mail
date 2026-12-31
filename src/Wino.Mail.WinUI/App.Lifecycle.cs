@@ -150,7 +150,7 @@ public partial class App : IApplicationLifecycleHost, IApplicationShellHost
 
     // A locked shell window has not shown its shell yet, so a message opens through the launch parameter as in a new window.
     bool IApplicationShellHost.IsShellActive(WinoApplicationMode mode)
-        => HasShellWindow() && !IsShellWindowLocked() && Services.GetRequiredService<IStatePersistanceService>().ApplicationMode == mode;
+        => ShellWindows.Find(mode) is { IsAppLocked: false };
 
     async Task<bool> IApplicationShellHost.EnsureShellAsync(WinoApplicationMode mode, object? parameter)
         => (await EnsureShellWindowAsync(mode, activateWindow: true, activationParameter: parameter)).ShellWindow != null;
@@ -161,6 +161,5 @@ public partial class App : IApplicationLifecycleHost, IApplicationShellHost
     // The Windows Settings shell opens a page; it takes no page parameter.
     Task IApplicationShellHost.ShowSettingsAsync(WinoPage page, object? parameter) => OpenSettingsPageAsync(page);
 
-    // Windows opens message files through its own file activation, not through the shared ActivationRouter.
-    Task<bool> IApplicationShellHost.OpenMailFileAsync(string path, byte[] content) => Task.FromResult(false);
+    Task<bool> IApplicationShellHost.OpenMailFileAsync(string path, byte[] content) => OpenMailFileWindowAsync(path, content);
 }

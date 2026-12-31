@@ -295,6 +295,10 @@ public sealed partial class WinoAppShellViewController : WinoViewController<Wino
         var start = ShellModeActivator.StartMode(_state, candidate => _navigation is not AppKitNavigationService router || router.IsModeAvailable(candidate),
             ViewModel.PreferencesService.HiddenApplicationModes);
         await ActivateModeAsync(start, new ShellModeActivationContext { IsInitialActivation = true });
+#if DEBUG
+        Settings.DeviceAiDebug.Register(() => _services.GetRequiredService<IDeviceAiService>(), ShowDeviceAiTipIfNeeded, PressDeviceAiTip, DescribeDeviceAiTip);
+#endif
+        ShowDeviceAiTipIfNeeded();
     }
 
     /// <summary>
@@ -322,6 +326,7 @@ public sealed partial class WinoAppShellViewController : WinoViewController<Wino
         await Dispatcher.ExecuteOnUIThread(() =>
         {
             DetachCommandTarget();
+            _toolbar?.DetachSearchTarget();
             _child?.View.RemoveFromSuperview();
             _child?.RemoveFromParentViewController();
             _child?.Dispose();
@@ -344,6 +349,7 @@ public sealed partial class WinoAppShellViewController : WinoViewController<Wino
         await Dispatcher.ExecuteOnUIThread(() =>
         {
             DetachCommandTarget();
+            _toolbar?.DetachSearchTarget();
             _child?.View.RemoveFromSuperview();
             _child?.RemoveFromParentViewController();
             _child?.Dispose();

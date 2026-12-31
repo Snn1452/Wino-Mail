@@ -69,8 +69,8 @@ function Read-ReleaseSelection {
 function Get-ReleaseVersion {
     param([string]$Text)
 
-    if ($Text -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.0$') {
-        throw 'The manifest version must have four numeric components and a zero revision, such as 2.0.55.0.'
+    if ($Text -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+        throw 'The manifest version must have four numeric components, such as 2.2.25.1.'
     }
     $parts = $Text.Split('.')
     foreach ($part in $parts) {

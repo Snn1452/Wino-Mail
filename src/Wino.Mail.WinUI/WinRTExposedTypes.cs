@@ -41,6 +41,10 @@ using WinRT;
 [assembly: GeneratedWinRTExposedExternalType(typeof(AccountCalendarViewModel))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(MailClientImportItem))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<MailClientImportItem>))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(MailFileImportFolderItem))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<MailFileImportFolderItem>))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(MailFileImportAccountItem))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<MailFileImportAccountItem>))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(EmailTemplateSignatureOption))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<EmailTemplateSignatureOption>))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(GroupedAccountCalendarViewModel))]
@@ -162,6 +166,8 @@ using WinRT;
 [assembly: GeneratedWinRTExposedExternalType(typeof(ContactFilterGroup))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(ContactListMembershipViewModel))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(FolderCustomizationItemViewModel))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(MailingListRowViewModel))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<MailingListRowViewModel>))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(VirtualFolderListItemViewModel))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<VirtualFolderListItemViewModel>))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(VirtualFolderAccountOption))]
@@ -182,6 +188,8 @@ using WinRT;
 [assembly: GeneratedWinRTExposedExternalType(typeof(RemoteContentRuleViewModel))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(SemanticIndexRangeBucketViewModel))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(TaskStepViewModel))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(SmartSearchPersonItem))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<SmartSearchPersonItem>))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(VoiceBrainFactItem))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(WelcomeWizardContext))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(WinoIntelligenceHeaderPresenter))]
@@ -253,6 +261,7 @@ using WinRT;
 [assembly: GeneratedWinRTExposedExternalType(typeof(CommandPaletteOption))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(List<CommandPaletteOption>))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(CommandPaletteSettingsPageViewModel))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.DeviceAi.OnDeviceAiSettingsViewModel))]
 
 // Items linked to the open message, task or event.
 [assembly: GeneratedWinRTExposedExternalType(typeof(LinkedItemViewModel))]
@@ -291,7 +300,24 @@ using WinRT;
 [assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.Suggestions.MailSuggestionAction))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<Wino.Mail.ViewModels.Suggestions.MailSuggestionViewModel>))]
 
+// The certificates and keys of the signature and encryption page.
+[assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.Data.SecurityItemViewModel))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<Wino.Mail.ViewModels.Data.SecurityItemViewModel>))]
+
 // The purchase window.
 [assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.Common.WinoPurchaseViewModel))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.Common.WinoPurchaseProductViewModel))]
 [assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Core.Domain.Entities.Shared.MailAccount[]))]
+
+// The MCP server page and its approval window.
+[assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.Mcp.McpApprovalViewModel))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.Mcp.McpAccountItem))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<Wino.Mail.ViewModels.Mcp.McpAccountItem>))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.Mcp.McpConnectedAppItem))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<Wino.Mail.ViewModels.Mcp.McpConnectedAppItem>))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Mail.ViewModels.Mcp.McpRecentChangeItem))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<Wino.Mail.ViewModels.Mcp.McpRecentChangeItem>))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Core.Domain.Models.Mcp.McpApprovalFact))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<Wino.Core.Domain.Models.Mcp.McpApprovalFact>))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(Wino.Core.Domain.Models.Mcp.McpApprovalWarning))]
+[assembly: GeneratedWinRTExposedExternalType(typeof(ObservableCollection<Wino.Core.Domain.Models.Mcp.McpApprovalWarning>))]

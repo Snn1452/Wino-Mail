@@ -155,7 +155,7 @@ public sealed partial class MailRenderingPageViewController
     {
         try
         {
-            await presenter.OnHtmlRendered(html, ViewModel.Subject, ViewModel.FromAddress, ViewModel.CreationDate);
+            await presenter.OnHtmlRendered(html, ViewModel.Subject, ViewModel.FromAddress, ViewModel.CreationDate, ViewModel.IsSmimeEncrypted);
         }
         catch (Exception exception)
         {
@@ -208,7 +208,8 @@ public sealed partial class MailRenderingPageViewController
                     ViewModel.SetVerifiedCode(presenter.VerificationCode);
                     break;
             }
-            ViewModel.IsLeadBesideSummary = IsIntelligenceShown(presenter) && !string.IsNullOrWhiteSpace(BriefingText(presenter));
+            ViewModel.IsLeadBesideSummary = presenter.DeviceSummaryText.Length > 0
+                || (IsIntelligenceShown(presenter) && !string.IsNullOrWhiteSpace(BriefingText(presenter)));
             QueueIntelligenceSync();
         });
     }
@@ -273,7 +274,11 @@ public sealed partial class MailRenderingPageViewController
             vm.IsPrimaryLabelFact,
             presenter.TranslatedFromLanguage ?? string.Empty,
             presenter.TranslationErrorText ?? string.Empty,
-            _summaryError));
+            _summaryError)
+        {
+            DeviceLineText = presenter.DeviceSummaryText,
+            IsDeviceLineBusy = presenter.IsDeviceSummaryBusy
+        });
         _intelligenceHost.Hidden = !card.HasContent;
     }
 

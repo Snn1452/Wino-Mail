@@ -17,10 +17,7 @@
     xmlns:winuiHelpers="using:Wino.Mail.WinUI.Helpers"
     xmlns:winuiex="using:WinUIEx"
     Title="ShellWindow"
-    PersistenceId="WinoShellWindow"
     mc:Ignorable="d">
-
-    <!--  WinUIEx saves the placement when the window is destroyed and restores it on first activation.  -->
 
     <!--  SystemBackdrop will be set by NewThemeService  -->
 
@@ -119,9 +116,9 @@
                                 x:Name="ShellSynchronizationButton"
                                 Margin="-2,0,0,0"
                                 HorizontalAlignment="Left"
+                                AutomationProperties.AcceleratorKey="F5"
                                 AutomationProperties.AutomationId="ShellSynchronizationButton"
                                 Canvas.ZIndex="1"
-                                AutomationProperties.AcceleratorKey="F5"
                                 Click="ShellSynchronizationButtonClicked"
                                 Visibility="Collapsed" />
                         </Grid>
@@ -133,7 +130,7 @@
                     <TitleBar.Content>
                         <searchControls:WinoSearchBar
                             x:Name="TitleBarSearchBox"
-                            MaxWidth="390"
+                            MaxWidth="420"
                             Margin="12,0,16,0"
                             VerticalAlignment="Center"
                             AutomationProperties.AutomationId="TitleBarSearchBox"
@@ -142,13 +139,16 @@
                             ClearSearchHistoryRequested="TitleBarClearSearchHistoryRequested"
                             ClearText="{x:Bind domain:Translator.SearchBar_Close}"
                             FilterText="{x:Bind domain:Translator.SearchBar_SearchOptions}"
-                            LocalText="{x:Bind domain:Translator.SettingsAppPreferences_SearchMode_Local}"
-                            OnlineText="{x:Bind domain:Translator.SettingsAppPreferences_SearchMode_Online}"
+                            LocalText="{x:Bind domain:Translator.SearchBar_LocalTooltip}"
+                            OnlinePlaceholderText="{x:Bind domain:Translator.SearchBar_OnlinePlaceholder}"
+                            OnlineText="{x:Bind domain:Translator.SearchBar_OnlineTooltip}"
                             PlaceholderText="{x:Bind domain:Translator.SearchBarPlaceholder}"
                             SearchButtonText="{x:Bind domain:Translator.SearchBar_SearchButton}"
                             SearchDismissed="TitleBarSearchDismissed"
                             SearchSubmitted="TitleBarSearchSubmitted"
                             SearchTextChanged="TitleBarSearchTextChanged"
+                            SmartPlaceholderText="{x:Bind domain:Translator.SearchBar_SmartPlaceholder}"
+                            SmartText="{x:Bind domain:Translator.SearchBar_SmartTooltip}"
                             TitleBar.IsDragRegion="False">
                             <searchControls:WinoSearchBar.ItemTemplate>
                                 <DataTemplate x:DataType="searchModels:TitleBarSearchSuggestion">
@@ -517,5 +517,29 @@
             Closed="ShellInfoBar_Closed"
             IsClosable="False"
             IsOpen="False" />
+
+        <!--  Shown once per app start while the PC can run on-device AI but its model is not downloaded yet.  -->
+        <TeachingTip
+            x:Name="DeviceAiTip"
+            Title="{x:Bind domain:Translator.OnDeviceAi_Tip_Title, Mode=OneTime}"
+            Grid.RowSpan="2"
+            ActionButtonClick="DeviceAiTipActionClicked"
+            ActionButtonContent="{x:Bind domain:Translator.AiFeatures_Open, Mode=OneTime}"
+            AutomationProperties.AutomationId="ShellDeviceAiTip"
+            Closed="DeviceAiTipClosed"
+            IsLightDismissEnabled="False"
+            IsOpen="False"
+            KeyboardAcceleratorPlacementMode="Hidden"
+            PreferredPlacement="BottomLeft"
+            Subtitle="{x:Bind domain:Translator.OnDeviceAi_Tip_Message, Mode=OneTime}">
+            <TeachingTip.KeyboardAccelerators>
+                <KeyboardAccelerator Key="Escape" Invoked="DeviceAiTipEscapeInvoked" />
+            </TeachingTip.KeyboardAccelerators>
+            <CheckBox
+                x:Name="DeviceAiTipDontAskCheckBox"
+                Margin="0,8,0,0"
+                AutomationProperties.AutomationId="ShellDeviceAiTipDontAskCheckBox"
+                Content="{x:Bind domain:Translator.OnDeviceAi_Tip_DontAskAgain, Mode=OneTime}" />
+        </TeachingTip>
     </Grid>
 </winuiex:WindowEx>

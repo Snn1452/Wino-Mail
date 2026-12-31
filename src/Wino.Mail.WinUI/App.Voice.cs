@@ -40,6 +40,10 @@ public partial class App
         await ExecuteOnActivationUiThreadAsync(async () =>
         {
             var shell = Services.GetRequiredService<MailAppShellViewModel>();
+            // A question covers every account, so the folder on screen stays.
+            if (criteria.ExecutionMode == SearchMode.Smart && shell.SelectedMenuItem is IBaseFolderMenuItem)
+                return;
+
             if (shell.MenuItems.TryGetAccountMenuItem(account.Id, out IAccountMenuItem accountMenuItem))
                 await shell.ChangeLoadedAccountAsync(accountMenuItem, navigateInbox: false);
 
@@ -92,8 +96,7 @@ public partial class App
     /// </summary>
     private async Task EnsureMailShellReadyAsync()
     {
-        var wasMailMode = HasShellWindow()
-            && Services.GetRequiredService<IStatePersistanceService>().ApplicationMode == WinoApplicationMode.Mail;
+        var wasMailMode = ShellWindows.Find(WinoApplicationMode.Mail) != null;
 
         await EnsureShellWindowAsync(WinoApplicationMode.Mail, activateWindow: true);
         if (wasMailMode)

@@ -631,8 +631,7 @@
       "framework7": "lock"
     },
     "Key": {
-      "material": "key",
-      "framework7": "lock"
+      "material": "key"
     },
     "Certificate": {
       "material": "license",
@@ -1227,6 +1226,9 @@
     "Code": {
       "material": "code",
       "framework7": "chevron_left_slash_chevron_right"
+    },
+    "Chip": {
+      "material": "memory"
     }
   }
 }

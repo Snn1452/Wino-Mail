@@ -28,7 +28,17 @@ internal sealed record ReaderIntelligenceCardState(
 
     public MailSuggestionViewModel? Primary => Suggestions.Count > 0 ? Suggestions[0] : null;
 
+    /// <summary>A summary the device's own model made; shown only while Wino Intelligence has none.</summary>
+    public string DeviceLineText { get; init; } = string.Empty;
+
+    public bool IsDeviceLineBusy { get; init; }
+
     public bool HasSummary => IsIntelligenceVisible && Header.HasBriefingFact;
+
+    public bool HasDeviceLine => !HasSummary && DeviceLineText.Length > 0;
+
+    /// <summary>A suggestion keeps the line until the summary is there.</summary>
+    public bool ShowsDeviceProgress => IsDeviceLineBusy && !HasSummary && !HasDeviceLine && !HasSuggestions;
 
     public bool CanTranslate => IsIntelligenceVisible && Header.IsTranslateAvailable;
 
@@ -36,7 +46,8 @@ internal sealed record ReaderIntelligenceCardState(
 
     public bool CanProcess => IsIntelligenceVisible && Header.CanRequestProcessing && !HasSuggestions;
 
-    public string StatusText => IsIntelligenceVisible && !HasSummary && !HasSuggestions ? WinoIntelligenceHeaderText.Subtitle(Header.ProcessingState) : string.Empty;
+    public string StatusText => ShowsDeviceProgress ? Translator.WinoIntelligence_Summarizing
+        : IsIntelligenceVisible && !HasSummary && !HasDeviceLine && !HasSuggestions ? WinoIntelligenceHeaderText.Subtitle(Header.ProcessingState) : string.Empty;
 
     public static ReaderIntelligenceCardState Empty { get; } = new(WinoIntelligenceHeaderState.Empty, false, [],
         string.Empty, WinoIconGlyph.None, false, false, string.Empty, string.Empty, string.Empty);
@@ -59,11 +70,15 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
 
     private readonly UIView _row;
     private readonly UIStackView _rowStack;
+    private readonly WinoIconView _sparkle;
+    private readonly UIImageView _deviceIcon;
     private readonly UIButton _lead;
     private readonly UIStackView _leadStatus;
     private readonly UILabel _leadStatusText;
     private readonly UIActivityIndicatorView _statusSpinner = Spinner();
     private readonly UILabel _line;
+    private readonly NSLayoutConstraint _lineBelowWidth;
+    private readonly NSLayoutConstraint _inlineRowHeight;
     private readonly UIStackView _tiles;
     private readonly UIStackView _below;
     private readonly UIView _belowHost;
@@ -116,8 +131,15 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
         CornerButtons.Hidden = true;
         CornerButtons.Alignment = UIStackViewAlignment.Center;
 
-        var sparkle = new WinoIconView(WinoIconGlyph.Sparkle, 15, QuietText);
-        WinoLayout.Size(sparkle, 18, 18);
+        _sparkle = new WinoIconView(WinoIconGlyph.Sparkle, 15, QuietText);
+        WinoLayout.Size(_sparkle, 18, 18);
+        _deviceIcon = new UIImageView(UIImage.GetSystemImage("apple.intelligence", UIImageSymbolConfiguration.Create((nfloat)14)))
+        {
+            TintColor = QuietText,
+            ContentMode = UIViewContentMode.Center,
+            TranslatesAutoresizingMaskIntoConstraints = false
+        };
+        WinoLayout.Size(_deviceIcon, 18, 18);
         _lead = LinkButton(string.Empty, WinoIconGlyph.None);
         _lead.PrimaryActionTriggered += (_, _) => LeadInvoked?.Invoke(this, EventArgs.Empty);
         var leadStatusIcon = new WinoIconView(WinoIconGlyph.Checkmark, 13, WinoStyle.Success);
@@ -132,18 +154,21 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
         _chevron = IconButton(WinoIconGlyph.ChevronDown, Translator.WinoIntelligence_HeaderTitle);
         _chevron.PrimaryActionTriggered += (_, _) => ToggleExpanded();
 
-        _rowStack = WinoLayout.HStack(8, sparkle, _lead, _leadStatus, _statusSpinner, WinoLayout.Spacer(), _translate, _summarize, _chevron);
+        _rowStack = WinoLayout.HStack(8, _sparkle, _deviceIcon, _lead, _leadStatus, _statusSpinner, WinoLayout.Spacer(), _translate, _summarize, _chevron);
         _rowStack.Alignment = UIStackViewAlignment.Center;
         _rowStack.SetCustomSpacing(0, _translate);
         _rowStack.SetCustomSpacing(0, _summarize);
 
         _line = WinoStyle.Label(string.Empty, WinoStyle.Subheadline, WinoStyle.PrimaryText, 2);
+        _rowStack.DirectionalLayoutMargins = new NSDirectionalEdgeInsets(6, 0, 6, 0);
+        _inlineRowHeight = _rowStack.HeightAnchor.ConstraintGreaterThanOrEqualTo(44);
         _line.LineBreakMode = UILineBreakMode.TailTruncation;
         _tiles = WinoLayout.HStack(10);
         _tiles.Alignment = UIStackViewAlignment.Center;
         _below = WinoLayout.VStack(6, _line, _tiles);
         _below.Alignment = UIStackViewAlignment.Leading;
-        _line.WidthAnchor.ConstraintEqualTo(_below.WidthAnchor).Active = true;
+        _lineBelowWidth = _line.WidthAnchor.ConstraintEqualTo(_below.WidthAnchor);
+        _lineBelowWidth.Active = true;
 
         _belowHost = WinoLayout.Insets(FillStack(_below), 0, TextInset, 10, 12);
         var rowColumn = WinoLayout.VStack(0, _rowStack, _belowHost);
@@ -279,7 +304,7 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
 #if DEBUG
     public string Dump()
         => $"content={HasContent} row={!_row.Hidden} expanded={_expanded} lead=\"{_lead.Configuration?.Title}\" line=\"{_line.Text}\" tiles={_tiles.ArrangedSubviews.Length} " +
-           $"facts={_facts.ArrangedSubviews.Length} translate={!_translate.Hidden} summarize={!_summarize.Hidden} chevron={!_chevron.Hidden} corner={!CornerButtons.Hidden}";
+           $"facts={_facts.ArrangedSubviews.Length} translate={!_translate.Hidden} summarize={!_summarize.Hidden} chevron={!_chevron.Hidden} corner={!CornerButtons.Hidden} device={!_deviceIcon.Hidden}";
 #endif
 
     public void ToggleExpanded()
@@ -330,16 +355,23 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
             SyncLine(state);
             SyncTiles(state);
 
-            var running = state.IsIntelligenceVisible && state.Header.IsProcessingRunning && !state.HasSummary && !state.HasSuggestions;
+            var running = state.ShowsDeviceProgress
+                || (state.IsIntelligenceVisible && state.Header.IsProcessingRunning && !state.HasSummary && !state.HasDeviceLine && !state.HasSuggestions);
             _statusSpinner.Hidden = !running;
             if (running) _statusSpinner.StartAnimating(); else _statusSpinner.StopAnimating();
+
+            // The icon says whose model wrote the line: Apple's for the device's, the sparkle for Wino Intelligence.
+            var isDeviceLine = state.HasDeviceLine || state.ShowsDeviceProgress;
+            _sparkle.Hidden = isDeviceLine;
+            _deviceIcon.Hidden = !isDeviceLine;
 
             var rowEmpty = IsRowEmpty;
             var hasPanel = (_summaryOpen && state.CanSummarize) || (_translateOpen && state.CanTranslate) || state.Header.HasTranslationResult;
             var hadContent = HasContent;
             HasContent = !rowEmpty || hasPanel;
             _row.Hidden = rowEmpty;
-            _belowHost.Hidden = _line.Hidden && _tiles.Hidden;
+            PlaceLine(isDeviceLine && !HasLead);
+            _belowHost.Hidden = (_line.Hidden || _line.Superview != _below) && _tiles.Hidden;
 
             PlaceButtons(rowEmpty);
             _translate.Hidden = !state.CanTranslate;
@@ -387,13 +419,29 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
         }
     }
 
+    /// <summary>
+    /// The device's line has no buttons beside it, so it takes their place next to the icon. The line of Wino Intelligence
+    /// stays below its buttons.
+    /// </summary>
+    private void PlaceLine(bool inline)
+    {
+        if (inline == (_line.Superview == _rowStack)) return;
+        _lineBelowWidth.Active = false;
+        _line.RemoveFromSuperview();
+        if (inline) _rowStack.InsertArrangedSubview(_line, 2);
+        else _below.InsertArrangedSubview(_line, 0);
+        _lineBelowWidth.Active = !inline;
+        _inlineRowHeight.Active = inline;
+        _rowStack.LayoutMarginsRelativeArrangement = inline;
+    }
+
     private void SyncLine(ReaderIntelligenceCardState state)
     {
         Foundation.NSAttributedString text;
         string plain;
-        if (state.HasSummary)
+        if (state.HasSummary || state.HasDeviceLine)
         {
-            plain = state.Header.BriefingFactText;
+            plain = state.HasSummary ? state.Header.BriefingFactText : state.DeviceLineText;
             text = new Foundation.NSAttributedString(plain, new UIStringAttributes { Font = WinoStyle.Subheadline, ForegroundColor = WinoStyle.PrimaryText });
         }
         else if (state.Primary is { } primary && !state.IsLeadFact)

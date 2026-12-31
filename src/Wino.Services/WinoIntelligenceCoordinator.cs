@@ -266,6 +266,18 @@ public sealed partial class WinoIntelligenceCoordinator : IWinoIntelligenceCoord
         }
     }
 
+    public async Task<bool> IsOnForAccountAsync(Guid localAccountId, bool isSemanticIndexingEnabled, CancellationToken cancellationToken = default)
+    {
+        if (!isSemanticIndexingEnabled)
+            return false;
+
+        var access = await GetAccessAsync(localAccountId, cancellationToken).ConfigureAwait(false);
+        return access.HasAiPack && access.HasIntelligenceConsent;
+    }
+
+    public async Task<bool> HasIntelligenceAsync(CancellationToken cancellationToken = default)
+        => (await GetAccessAsync(Guid.Empty, cancellationToken).ConfigureAwait(false)).HasAiPack;
+
     public Task<WinoIntelligenceOperationResult<string>> RewriteDraftAsync(
         Guid localAccountId,
         Guid requestId,

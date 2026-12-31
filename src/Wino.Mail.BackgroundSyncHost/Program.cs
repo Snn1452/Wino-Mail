@@ -109,7 +109,7 @@ internal static class Program
             int? result = argument switch
             {
                 "--identity-smoke-test" =>
-                    string.Equals(ReleaseIdentity.Current.Distribution, "Beta", StringComparison.Ordinal) &&
+                    string.Equals(ReleaseIdentity.Current.Distribution, "Sideload", StringComparison.Ordinal) &&
                     string.Equals(ReleaseIdentity.Current.PackageFamilyName, package.Id.FamilyName, StringComparison.OrdinalIgnoreCase) ? 0 : 10,
                 "--foreground-ownership-smoke-test" => CheckForegroundOwnership(),
                 "--released-ownership-smoke-test" => CheckReleasedOwnership(),

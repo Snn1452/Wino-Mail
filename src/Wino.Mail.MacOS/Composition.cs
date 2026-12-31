@@ -48,9 +48,10 @@ internal static class Composition
         var newInstallation = paths.IsVerifiedNewInstallation;
         var keychain = new AppleKeychainStore(identity);
         ISecureItemStore secureStore = keychain;
+        ISecureItemStore? labStore = null;
 #if DEBUG
         // The local lab app (ad hoc signed, its own container) cannot use the data protection keychain.
-        if (LabSecureItemStore.IsLabBundle) secureStore = new LabSecureItemStore();
+        if (LabSecureItemStore.IsLabBundle) secureStore = labStore = new LabSecureItemStore();
 #endif
         var protector = new AesGcmEnvelopeSecretProtector(new SecureItemSecretProtectionKeyProvider(secureStore, identity.Value));
         if (newInstallation) protector.ProvisionNewInstallationKey(true);
@@ -93,8 +94,16 @@ internal static class Composition
             provider.GetService<IApplicationConfiguration>(), WinoAuthenticationClientIds.Google.Apple));
         services.AddSingleton<IOutlookAuthenticationHost>(provider => new MacOSOutlookAuthenticationHost(
             provider.GetRequiredService<IApplicationConfiguration>(), provider.GetRequiredService<IAuthenticatorConfig>(),
-            identity, () => owner() != null, provider.GetRequiredService<IWinoAccountBrowserAuthBroker>()));
+            identity, () => owner() != null, provider.GetRequiredService<IWinoAccountBrowserAuthBroker>(), labStore));
         services.AddSingleton<IExternalLauncher, MacExternalLauncher>();
+        // Apple Intelligence & Siri in System Settings.
+        services.AddSingleton(provider => new AppleDeviceTextModel(provider.GetRequiredService<IExternalLauncher>(),
+            new Uri("x-apple.systempreferences:com.apple.Siri-Settings.extension")));
+#if DEBUG
+        services.AddSingleton<IDeviceTextModel>(provider => new Views.Settings.DeviceAiDebug(provider.GetRequiredService<AppleDeviceTextModel>()));
+#else
+        services.AddSingleton<IDeviceTextModel>(provider => provider.GetRequiredService<AppleDeviceTextModel>());
+#endif
         services.AddSingleton<IClipboardService, MacClipboardService>();
         services.AddSingleton<IReadAloudService, MacReadAloudService>();
         services.AddSingleton<IShortcutPlatformService, MacShortcutPlatformService>();
@@ -164,11 +173,13 @@ internal static class Composition
             // The Dock badge launches the app; there is one Dock tile, so the taskbar identity never follows the mode.
             PointerHover: true, MailListDensity: true, PresentationDetection: true, ConfigurableSyncIntervals: true,
             BadgeLaunchNavigation: true, AddressFirstAccountSetup: true, FlaggedMailTaskView: true, MailTriage: true,
-            MailFollowUp: true, SharedMailboxSettings: true, VirtualFolders: true,
+            MailFollowUp: true, SharedMailboxSettings: true, VirtualFolders: true, MailingLists: true, McpServer: true,
             LocalSearch: true, CommandPalette: true, SingleLineMailList: true,
             // Wino's local models run on Apple silicon only.
             LocalAi: System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64,
             LocalAiMailInsights: System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64,
+            // Apple Intelligence needs Apple silicon too.
+            DeviceTextModel: System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64,
             // Accessibility mode (#1306): the AppKit views act on every option; see WinoAppShellViewController.Accessibility.
             AccessibilityMode: true,
             // Accounts are set up for Wino Intelligence (the setup sheet) and their mail goes through the mail flow.

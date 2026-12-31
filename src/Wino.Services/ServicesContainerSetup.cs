@@ -12,6 +12,7 @@ using Wino.Services.Dav;
 using Wino.Services.Exchange;
 using Wino.Services.Security;
 using Wino.AI;
+using Wino.Services.DeviceAi;
 using Wino.Services.LocalAi;
 using Wino.Services.Activation;
 using Wino.Services.Interfaces;
@@ -47,6 +48,7 @@ public static class ServicesContainerSetup
         services.AddSingleton<IMailUnsubscribeReader, MailUnsubscribeReader>();
         services.AddSingleton<IMailAttachmentIndexService, MailAttachmentIndexService>();
         services.AddSingleton<IMimeFileService, MimeFileService>();
+        services.AddSingleton<IOpenPgpService, Security.OpenPgp.OpenPgpService>();
         services.AddTransient<IPersonHubStore, PersonHubStore>();
         services.AddTransient<IMimeBackfillStore, MimeBackfillStore>();
         services.AddSingleton<MimeBackfillStateStore>();
@@ -59,6 +61,8 @@ public static class ServicesContainerSetup
         services.AddSingleton<ILocalAiEntitlement, ProLocalAiEntitlement>();
         services.AddSingleton<ILocalAiAvailability, LocalAiAvailability>();
         services.AddSingleton<ILocalAiService, LocalAiService>();
+        // Heads with an operating system text model register an IDeviceTextModel; without one the state is Unsupported.
+        services.AddSingleton<IDeviceAiService, DeviceAiService>();
         services.AddSingleton<LocalMailAnalysisService>();
         services.AddSingleton<ILocalMailAnalysisService>(provider => provider.GetRequiredService<LocalMailAnalysisService>());
         services.AddSingleton<IStartupInitializer>(provider => provider.GetRequiredService<LocalMailAnalysisService>());
@@ -81,6 +85,8 @@ public static class ServicesContainerSetup
         services.AddSingleton<IMailFollowUpService, MailFollowUpService>();
         services.AddSingleton<IScheduledSendService, ScheduledSendService>();
         services.AddSingleton<IIgnoredThreadService, IgnoredThreadService>();
+        services.AddSingleton<IMailingListService, MailingListService>();
+        services.AddSingleton<IMailingListScanner, MailingListScanner>();
         services.AddTransient<IPop3PersistenceService, Pop3PersistenceService>();
         services.AddTransient<IMailCategoryService, MailCategoryService>();
         services.AddTransient<IMailFilterService, MailFilterService>();
@@ -137,6 +143,7 @@ public static class ServicesContainerSetup
         services.AddSingleton<IIntelligenceSetupService, IntelligenceSetupService>();
         services.AddSingleton<MailIntelligenceEnvelopeBuilder>();
         services.AddSingleton<IWinoIntelligenceCoordinator, WinoIntelligenceCoordinator>();
+        services.AddSingleton<ISmartSearchService, SmartSearch.SmartSearchService>();
         services.AddSingleton<IIntelligenceCoverageHandoff, IntelligenceCoverageHandoff>();
         services.AddSingleton<MailIntelligenceStore>();
         services.AddSingleton<IMailIntelligenceStore>(provider => provider.GetRequiredService<MailIntelligenceStore>());

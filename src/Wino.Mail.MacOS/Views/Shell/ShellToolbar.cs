@@ -17,7 +17,7 @@ namespace Wino.Mail.MacOS.Views.Shell;
 /// Wino account at the trailing edge. The Message menu runs the same commands. Every glyph comes
 /// from the WinoIcons font.
 /// </summary>
-internal sealed class ShellToolbar : NSToolbarDelegate
+internal sealed partial class ShellToolbar : NSToolbarDelegate
 {
     private const string ToggleSidebarId = "wino.toggleSidebar";
     private const string ModesId = "wino.modes";
@@ -371,7 +371,7 @@ internal sealed class ShellToolbar : NSToolbarDelegate
             case SidebarSeparatorId when SidebarSplitView is { } splitView:
                 return NSTrackingSeparatorToolbarItem.GetTrackingSeparatorToolbar(SidebarSeparatorId, splitView, 0);
             case SearchId:
-                return _searchItem = CreateSearchItem();
+                return CreateSearchItem();
             case SidePanesId:
                 return _sidePanesItem = CreateSidePanesItem();
             case SidePanesSpaceId:
@@ -398,19 +398,12 @@ internal sealed class ShellToolbar : NSToolbarDelegate
         return new NSToolbarItem(itemIdentifier);
     }
 
-    // The app icon's transparent edges let the toolbar's glass show through, so it sits on an opaque plate. The image
-    // draws itself each time, so the plate's dynamic colours follow the light and dark appearance.
+    // The app icon's artwork keeps a transparent margin of about a tenth of its size; drawn past the image's edges, the
+    // blue tile alone fills the button's icon.
     private static NSImage AccountButtonImage(NSImage logo)
-        => NSImage.ImageWithSize(new CGSize(24, 24), false, rect =>
+        => NSImage.ImageWithSize(new CGSize(20, 20), false, rect =>
         {
-            var plate = new CGRect(rect.X + 0.5, rect.Y + 0.5, rect.Width - 1, rect.Height - 1);
-            var path = NSBezierPath.FromRoundedRect(plate, 6, 6);
-            NSColor.ControlBackground.SetFill();
-            path.Fill();
-            NSColor.Separator.SetStroke();
-            path.LineWidth = 0.5f;
-            path.Stroke();
-            logo.Draw(new CGRect(rect.X + 2, rect.Y + 2, rect.Width - 4, rect.Height - 4), CGRect.Empty, NSCompositingOperation.SourceOver, 1);
+            logo.Draw(rect.Inset(-1.5f, -1.5f), CGRect.Empty, NSCompositingOperation.SourceOver, 1);
             return true;
         });
 
@@ -526,6 +519,8 @@ internal sealed class ShellToolbar : NSToolbarDelegate
         if (_sidePanesItem is not null) SetItemText(_sidePanesItem, SidePanesLabel);
         ApplySidePanes();
         SetRelayFallbackActive(_relayFallbackActive);
+        _searchBar?.ApplyLanguage();
+        RefreshSearch();
     }
 
     private static void SetItemText(NSToolbarItem item, string title)
@@ -613,72 +608,6 @@ internal sealed class ShellToolbar : NSToolbarDelegate
             _syncButton.ToolTip = active ? $"{Translator.Relay_FallbackFlyoutTitle}. {Translator.Relay_FallbackFlyoutMessage}" : Translator.Buttons_Sync;
     }
 
-    private NSSearchToolbarItem CreateSearchItem()
-    {
-        var item = new NSSearchToolbarItem(SearchId)
-        {
-            Label = Translator.SearchBarPlaceholder,
-            PaletteLabel = Translator.SearchBarPlaceholder,
-            PreferredWidthForSearchField = 240,
-            ResignsFirstResponderWithCancel = true
-        };
-        var field = item.SearchField;
-        field.PlaceholderString = Translator.SearchBarPlaceholder;
-        field.SendsWholeSearchString = true;
-        field.SendsSearchStringImmediately = false;
-        field.MaximumRecents = 10;
-        field.RecentsAutosaveName = "WinoMailSearchRecents";
-        field.Changed += async (_, _) =>
-        {
-            try
-            {
-                if (_searchTarget() is not { } target) return;
-                (target as IShellSearchSuggestionTarget)?.SearchFieldEditing(field);
-                await target.SearchTextChangedAsync(field.StringValue ?? string.Empty);
-            }
-            catch (Exception exception) { _error(exception); }
-        };
-        // Pages with a suggestion list take the arrow keys, Return and Esc while it is open.
-        field.DoCommandBySelector = (_, _, selector) =>
-        {
-            try { return _searchTarget() is IShellSearchSuggestionTarget suggestions && suggestions.SearchFieldCommand(field, selector.Name); }
-            catch (Exception exception) { _error(exception); return false; }
-        };
-        field.EditingEnded += (_, _) =>
-        {
-            try { (_searchTarget() as IShellSearchSuggestionTarget)?.SearchFieldEndedEditing(field); }
-            catch (Exception exception) { _error(exception); }
-        };
-        field.Activated += async (_, _) =>
-        {
-            try
-            {
-                if (_searchTarget() is not { } target) return;
-                var text = field.StringValue ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(text)) await target.SearchClearedAsync();
-                else await target.SearchSubmittedAsync(text);
-            }
-            catch (Exception exception) { _error(exception); }
-        };
-        return item;
-    }
-
-    public void FocusSearch() => _searchItem?.BeginSearchInteraction();
-
-    /// <summary>Clears the field without notifying, for example after a folder change.</summary>
-    public void ResetSearch() => SetSearchText(string.Empty);
-
-    /// <summary>Sets the field text without notifying, for example the keywords applied from the search filters.</summary>
-    public void SetSearchText(string text)
-    {
-        if (_searchItem?.SearchField is { } field) field.StringValue = text ?? string.Empty;
-    }
-
-    public void ShowSearchText(string text)
-    {
-        if (_searchItem?.SearchField is { CurrentEditor: null } field && field.StringValue != text) field.StringValue = text;
-    }
-
     /// <summary>Re-reads search support from the current content page.</summary>
     public void Revalidate()
     {
@@ -688,10 +617,7 @@ internal sealed class ShellToolbar : NSToolbarDelegate
             ReconcileLegacyItems();
         }
         foreach (var (command, item) in _commandItems) ApplyCommandState(command, item);
-        if (_searchItem?.SearchField is not { } field) return;
-        var target = _searchTarget();
-        field.Enabled = target is not null;
-        field.PlaceholderString = target?.SearchPlaceholder ?? Translator.SearchBarPlaceholder;
+        RefreshSearch();
     }
 
     /// <summary>Applies the active provider's synchronization state to the toolbar button.</summary>
@@ -852,6 +778,9 @@ internal sealed class ShellToolbar : NSToolbarDelegate
         _whatsNewVisible = visible;
         SetItemHidden(_whatsNewItem, !visible);
     }
+
+    /// <summary>The Wino Account button while it is on screen; null when it is hidden or in the overflow menu.</summary>
+    public NSView? AccountAnchor => !_accountHidden && _accountItem?.View is { Window: not null } view ? view : null;
 
     public void SetAccountHidden(bool hidden)
     {

@@ -2,7 +2,7 @@
 
 This is the guide for the Linux app in `src/Wino.Mail.Linux` and its solution `WinoMail.Linux.slnx` (issue #1216).
 The app is a native GTK 4 and libadwaita application written in C# through Gir.Core. It reads, composes and prints mail with the native mail renderer (`Wino.Tuval`), as the other apps do. WebKitGTK 6.0 shows only two real web pages: the Exchange organisation sign-in and the Wino Intelligence consent page. It does not use Uno, Avalonia or MAUI.
-It targets GNOME on Wayland on Fedora and Ubuntu, and adapts to tiling compositors and Omarchy (see Tiling desktops and Omarchy below). It has every mode of the other desktop apps (Mail, Calendar, Contacts, To Do, Settings, account setup and sign-in, app lock, notifications, What's New); the features Linux skips are listed in the [port plan](../linux-port-plan.md#status). It is released as a beta Debian package for amd64; packaging, the update feed and telemetry are in the [Linux release guide](../releases-linux.md). Development builds have no `distribution` file, so they never check for updates or report to Sentry.
+It targets GNOME on Wayland on Fedora and Ubuntu, and adapts to tiling compositors and Omarchy (see Tiling desktops and Omarchy below). It has every mode of the other desktop apps (Mail, Calendar, Contacts, To Do, Settings, account setup and sign-in, app lock, notifications, What's New); the features Linux skips are listed in the [port plan](../linux-port-plan.md#status). It is released for amd64 as a Debian package, an Arch package and a Fedora RPM; packaging, the update feed and telemetry are in the [Linux release guide](../releases-linux.md). Development builds have no `distribution` file, so they never check for updates or report to Sentry.
 
 Shared rules for every platform are in [AGENTS.md](../../AGENTS.md) and the [implementation rules](implementation-rules.md). The project rules are in [src/Wino.Mail.Linux/AGENTS.md](../../src/Wino.Mail.Linux/AGENTS.md), [src/Wino.Platform.Linux/AGENTS.md](../../src/Wino.Platform.Linux/AGENTS.md), [controls/Wino.Presentation.Linux/AGENTS.md](../../controls/Wino.Presentation.Linux/AGENTS.md) and [controls/Wino.Mail.Controls.Linux/AGENTS.md](../../controls/Wino.Mail.Controls.Linux/AGENTS.md).
 The port's status, the skipped features, the open handoffs to shared code and its work packages are in the [Linux port plan](../linux-port-plan.md).
@@ -103,6 +103,7 @@ The lab rules are in the [root guidance](../../AGENTS.md); the manifest `~/.wino
 | Dialogs and pickers | `debug-dialog`, `debug-account-dialog`, `debug-category-dialog`, `debug-cert-dialog`, `debug-picker-*`, `debug-reminder-editor` |
 | Sign-in | `debug-signin-*`, `debug-outlook-*`, `debug-gmail-*`, `debug-embedded-signin` |
 | Platform | `debug-applock`, `debug-notify`, `debug-shortcut` (keys and panes, below), `debug-a11y` (the accessibility options, the screen reader detector, an announcement, the one-time offer) |
+| MCP Server | `debug-mcp` (the settings page: open, enable, access, connect, `key <file>`; the approval window: state, accept, decline, close, edit, attach, `pin <digits>`, snap) |
 | Desktop profile | `debug-desktop-style`, `debug-omarchy-source`, `debug-desktop-report` |
 | Wino Assistant | `debug-mic` (devices, level, capture to WAV, portal state, bind), `debug-voice-demo <state>` (the bubble with sample content in its own window), `debug-voice` (the running assistant, below) |
 | Leaks and performance | `debug-live-objects` (live views and cells per type), `debug-perf-apply`, `debug-perf-scroll`, `debug-perf-folder-switch` |
@@ -239,6 +240,7 @@ Gmail uses the shared loopback receiver (`http://127.0.0.1:<port>/authorize/`, P
 | Notification sounds | Freedesktop sound-theme events through libcanberra (`libcanberra.so.0`, non-variadic calls only) | Played when a notification is shown and for a completed task; without the library or a sound server they are silent. GNOME's do-not-disturb is not readable over a freedesktop interface, so it does not silence them |
 | Printing and PDF | The native renderer lays the message out for the GTK print dialog's paper and draws it with Cairo; Save as PDF writes the pages with Cairo's PDF surface, without a dialog | Part of GTK 4, no CUPS needed. The reader sets its own `LinuxMailPrintPresenter`; calendars print through `LinuxHtmlPrintPresenter` |
 | Microphone | libpulse-simple (`LinuxMicrophoneService`), on PulseAudio or PipeWire through pipewire-pulse | Wino Assistant only; opened only while a spoken request listens |
+| Requests of AI apps (MCP Server) | A window of its own (`LinuxMcpApprovalCoordinator`, `McpApprovalWindow`), and a `GNotification` when the compositor leaves it without the focus | Works while the main window is hidden or locked. The app lock has a PIN only, so there is no system check. In a headless session GTK reports a window as active only while a virtual keyboard exists |
 | Global shortcuts | `org.freedesktop.portal.GlobalShortcuts` (`LinuxGlobalShortcuts`) | Wino Assistant's two shortcuts; the desktop owns the keys. Without the portal they work as application keys while Wino is in front |
 
 ## Trimming and Native AOT
@@ -283,7 +285,7 @@ Do not add such a script to the repository; each check is run ad hoc and reporte
 
 ## Known limitations
 
-- Beta only: one unsigned amd64 `.deb` with an in-app update check, no APT repository, no Flatpak and no arm64 build yet ([Linux release guide](../releases-linux.md#later)); all APIs chosen are portal-aware.
+- Unsigned amd64 packages with an in-app update check, no APT repository, no Flatpak and no arm64 build yet ([Linux release guide](../releases-linux.md#later)); all APIs chosen are portal-aware.
 - GNOME on Wayland is the reference desktop; tiling compositors and Omarchy get the desktop profile above, other desktops behave as GNOME. Wayland clients cannot place windows, so only size and maximised state are restored. The reader and composer do not take Omarchy's colours. No tray icon, no dock badge, no do-not-disturb detection.
 - Private keys of S/MIME certificates are protected by file permissions only (see System services).
 - Linux skips the features listed under "Skipped on Linux" in the [port plan](../linux-port-plan.md#4-skipped-on-linux); bugs found on Linux that live in shared code are open handoffs there.

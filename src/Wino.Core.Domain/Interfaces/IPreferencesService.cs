@@ -123,6 +123,22 @@ public interface IPreferencesService : INotifyPropertyChanged
     bool IsLocalAiEnabled { get; set; }
 
     /// <summary>
+    /// Setting: Whether Wino may use the operating system's own text model. Default on; it has an effect only where the
+    /// model is available.
+    /// </summary>
+    bool IsDeviceAiEnabled { get; set; }
+
+    /// <summary>
+    /// Setting: Whether the reader shows a one-line summary made by the operating system's text model.
+    /// </summary>
+    bool IsDeviceSummaryEnabled { get; set; }
+
+    /// <summary>
+    /// Setting: The user asked not to see the tip about the missing model again.
+    /// </summary>
+    bool IsDeviceAiTipHidden { get; set; }
+
+    /// <summary>
     /// Setting: Whether a voice plan runs as soon as it is planned, without Yes. Risky steps (large or permanent
     /// deletes, emptying a folder, large archives) still ask.
     /// </summary>
@@ -504,6 +520,11 @@ public interface IPreferencesService : INotifyPropertyChanged
     /// Setting: With folding on, each earlier message of a conversation folds behind its own row instead of the whole history behind one button.
     /// </summary>
     bool IsConversationFoldingEnabled { get; set; }
+
+    /// <summary>
+    /// Setting: How each separately folded earlier message looks in the reader.
+    /// </summary>
+    ConversationReplyStyle ConversationReplyStyle { get; set; }
 
     /// <summary>
     /// Setting: Show the bookings, orders and deliveries a sender describes with structured data as cards above the message.

@@ -85,6 +85,8 @@ public sealed partial class WinoIntelligenceHeader
     private FrameworkElement? _compactChevronIcon;
     private TextBlock? _compactDetailTextBlock;
     private TextBlock? _compactFullLineTextBlock;
+    private FrameworkElement? _compactSparkle;
+    private FrameworkElement? _compactChip;
     private FrameworkElement? _bodyFeatureHost;
     private ContentPresenter? _expandedActionsPresenter;
     private WinoIntelligenceTile[] _compactRowTiles = [];
@@ -124,6 +126,14 @@ public sealed partial class WinoIntelligenceHeader
     [GeneratedDependencyProperty(DefaultValue = "Suggestions")]
     public partial string HostActionsTitle { get; set; }
 
+    /// <summary>A summary the device's own model made. It shows only while Wino Intelligence has no line for the message.</summary>
+    [GeneratedDependencyProperty(DefaultValue = "")]
+    public partial string DeviceLineText { get; set; }
+
+    /// <summary>The device's model is making <see cref="DeviceLineText"/>.</summary>
+    [GeneratedDependencyProperty(DefaultValue = false)]
+    public partial bool IsDeviceLineBusy { get; set; }
+
     /// <summary>The host's suggestions, shown in the opened card after the labels.</summary>
     [GeneratedDependencyProperty]
     public partial object? ExpandedActions { get; set; }
@@ -136,6 +146,8 @@ public sealed partial class WinoIntelligenceHeader
     partial void OnLineDetailTextChanged(string newValue) => OnStatePropertyChanged(this, LineDetailTextProperty);
     partial void OnLineValueTextChanged(string newValue) => OnStatePropertyChanged(this, LineValueTextProperty);
     partial void OnHostActionsTitleChanged(string newValue) => OnStatePropertyChanged(this, HostActionsTitleProperty);
+    partial void OnDeviceLineTextChanged(string newValue) => OnStatePropertyChanged(this, DeviceLineTextProperty);
+    partial void OnIsDeviceLineBusyChanged(bool newValue) => OnStatePropertyChanged(this, IsDeviceLineBusyProperty);
     partial void OnExpandedActionsChanged(object? newValue) => OnStatePropertyChanged(this, ExpandedActionsProperty);
 
     private bool IsCompactCard => IsCompact && !HasHostContent;
@@ -146,6 +158,13 @@ public sealed partial class WinoIntelligenceHeader
     private bool HasLineSuggestion => IsCompactCard && !string.IsNullOrWhiteSpace(LineValueText);
 
     private bool HasCompactBriefing => IsIntelligenceOn && HasInsights && !string.IsNullOrWhiteSpace(BriefingFactText);
+
+    private bool HasDeviceLine => IsCompactCard && !HasCompactBriefing && !string.IsNullOrWhiteSpace(DeviceLineText);
+
+    /// <summary>A suggestion keeps the line until the summary is there.</summary>
+    private bool ShowsDeviceProgress => IsCompactCard && IsDeviceLineBusy && !HasCompactBriefing && !HasDeviceLine && !HasLineSuggestion;
+
+    private string SummaryLineText => HasCompactBriefing ? BriefingFactText : HasDeviceLine ? DeviceLineText : string.Empty;
 
     private bool HasLead => IsCompactCard && HasPrimaryAction && HeaderActions is not null;
 
@@ -191,6 +210,8 @@ public sealed partial class WinoIntelligenceHeader
         _compactChevronIcon = GetTemplateChild(PartCompactChevronIconName) as FrameworkElement;
         _compactDetailTextBlock = GetTemplateChild("PART_CompactDetailTextBlock") as TextBlock;
         _compactFullLineTextBlock = GetTemplateChild("PART_CompactFullLineTextBlock") as TextBlock;
+        _compactSparkle = GetTemplateChild("PART_CompactSparkle") as FrameworkElement;
+        _compactChip = GetTemplateChild("PART_CompactChip") as FrameworkElement;
         _bodyFeatureHost = GetTemplateChild(PartBodyFeatureHostName) as FrameworkElement;
         _expandedActionsPresenter = GetTemplateChild(PartExpandedActionsPresenterName) as ContentPresenter;
         _compactRowTiles = [];
@@ -313,9 +334,12 @@ public sealed partial class WinoIntelligenceHeader
         if (_bodyRoot is Border body) body.Padding = CompactBodyPadding;
 
         var expanded = IsExpanded && CanExpand;
-        var showSummary = HasCompactBriefing;
+        var showSummary = HasCompactBriefing || HasDeviceLine;
         var showSuggestion = !showSummary && HasLineSuggestion;
-        var status = !showSummary && !showSuggestion && IsIntelligenceVisible ? ResolveSubtitleText() : string.Empty;
+        var status = ShowsDeviceProgress ? SummarizingText
+            : !showSummary && !showSuggestion && IsIntelligenceVisible ? ResolveSubtitleText()
+            : string.Empty;
+        var isStatusRunning = ShowsDeviceProgress || IsProcessingRunning;
         var showStatus = !string.IsNullOrWhiteSpace(status);
 
         var rowEmpty = ResolveRowEmpty(showSummary, showSuggestion, showStatus);
@@ -334,7 +358,7 @@ public sealed partial class WinoIntelligenceHeader
 
         if (_compactSummaryTextBlock is not null)
         {
-            _compactSummaryTextBlock.Text = BriefingFactText;
+            _compactSummaryTextBlock.Text = SummaryLineText;
             _compactSummaryTextBlock.Visibility = ToVisibility(showSummary);
             _compactSummaryTextBlock.TextWrapping = wrapping;
             _compactSummaryTextBlock.MaxLines = maxLines;
@@ -360,7 +384,7 @@ public sealed partial class WinoIntelligenceHeader
         {
             var showFullLine = _isLineCut && (showSummary || showSuggestion);
             _compactFullLineTextBlock.Text = !showFullLine ? string.Empty
-                : showSummary ? BriefingFactText
+                : showSummary ? SummaryLineText
                 : string.Join("  ", new[] { LineKindText, LineValueText, LineDetailText }.Where(static x => !string.IsNullOrWhiteSpace(x)));
             _compactFullLineTextBlock.Visibility = ToVisibility(showFullLine);
         }
@@ -368,9 +392,14 @@ public sealed partial class WinoIntelligenceHeader
         if (_compactStatusTextBlock is not null) _compactStatusTextBlock.Text = status;
         if (_compactStatusRing is not null)
         {
-            _compactStatusRing.IsActive = showStatus && IsProcessingRunning;
-            _compactStatusRing.Visibility = ToVisibility(showStatus && IsProcessingRunning);
+            _compactStatusRing.IsActive = showStatus && isStatusRunning;
+            _compactStatusRing.Visibility = ToVisibility(showStatus && isStatusRunning);
         }
+
+        // The icon says whose model wrote the line: the chip for this PC's, the sparkle for Wino Intelligence.
+        var showChip = HasDeviceLine || ShowsDeviceProgress;
+        if (_compactSparkle is not null) _compactSparkle.Visibility = ToVisibility(!showChip);
+        if (_compactChip is not null) _compactChip.Visibility = ToVisibility(showChip);
 
         SyncCompactRowTiles();
         PlaceCompactLine(wraps, showSummary || showSuggestion || showStatus);

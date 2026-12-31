@@ -446,6 +446,9 @@ public sealed partial class AgentPlanExecutor
     /// <summary>Opens the mail list on the query, or the mail itself when exactly one matches. The matches are the step's result.</summary>
     private async Task<StepOutcome> OpenSearchAsync(ResolvedStep step, PlanRun run, CancellationToken ct)
     {
+        if (step.Args is StepArgs.MailQuestionArgs { Question: var question })
+            return await AskSmartSearchAsync(step, question, run, ct).ConfigureAwait(false);
+
         var mails = await ResolveMailsAsync(step, run, ct).ConfigureAwait(false);
         if (mails.Count == 0)
             return NothingMatched(step, Translator.VoiceIssue_NoMails);
@@ -486,6 +489,44 @@ public sealed partial class AgentPlanExecutor
 
         await host.OpenSearchAsync(account, folders.Cast<IMailItemFolder>().ToList(), criteria).ConfigureAwait(false);
         return Done(step, Refs(mails), string.Format(CultureInfo.CurrentCulture, Translator.VoiceResult_Showing, CountText(mails.Count)));
+    }
+
+    /// <summary>
+    /// Puts the question into the search box with Smart Search on, over every folder of every account. The mail list asks
+    /// it and shows the answer, so the step has no mails of its own.
+    /// </summary>
+    private async Task<StepOutcome> AskSmartSearchAsync(ResolvedStep step, string question, PlanRun run, CancellationToken ct)
+    {
+        if (Host is not { } host)
+            return Failed(step, Translator.VoiceResult_LaunchUnavailable);
+
+        var folders = new List<MailItemFolder>();
+        MailAccount? shown = null;
+        foreach (var account in await AccountsAsync(run).ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            var accountFolders = await folderService.GetFoldersAsync(account.Id).ConfigureAwait(false) ?? [];
+            if (accountFolders.Count == 0)
+                continue;
+
+            shown ??= account;
+            folders.AddRange(accountFolders);
+        }
+
+        if (shown is null)
+            return NothingMatched(step, Translator.VoiceIssue_NoMails);
+
+        var criteria = MailSearchCriteria.Empty with
+        {
+            Query = question,
+            ExecutionMode = SearchMode.Smart,
+            Scope = MailSearchScope.AllFolders,
+            FolderIds = folders.Select(static folder => folder.Id).ToList(),
+            AccountIds = folders.Select(static folder => folder.MailAccountId).Distinct().ToList()
+        };
+
+        await host.OpenSearchAsync(shown, folders.Cast<IMailItemFolder>().ToList(), criteria).ConfigureAwait(false);
+        return Done(step, [], string.Empty);
     }
 
     /// <summary>Summarizes the first mail with Wino Intelligence; the summary itself is the detail.</summary>
@@ -625,8 +666,16 @@ public sealed partial class AgentPlanExecutor
 
             try
             {
-                if (await service.OneClickUnsubscribeAsync(info).ConfigureAwait(false))
-                    unsubscribed.Add(mail);
+                if (!await service.OneClickUnsubscribeAsync(info).ConfigureAwait(false))
+                    continue;
+
+                unsubscribed.Add(mail);
+
+                if (services.GetService<IMailingListService>() is { } mailingLists
+                    && await mailingLists.GetOrAddAsync(mail, info).ConfigureAwait(false) is { } list)
+                {
+                    await mailingLists.SaveUnsubscribedAsync(list.Id, MailingListStatus.Unsubscribed).ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -668,6 +717,9 @@ public sealed partial class AgentPlanExecutor
 
             var message = await ReadMimeAsync(draft, ct).ConfigureAwait(false);
             if (message is null || message.To.Count + message.Cc.Count + message.Bcc.Count == 0)
+                continue;
+
+            if (message.Headers.Contains(Constants.OpenPgpDraftHeader))
                 continue;
 
             var alias = await ResolveSendingAliasAsync(account.Id, message).ConfigureAwait(false);

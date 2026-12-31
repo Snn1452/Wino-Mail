@@ -32,7 +32,17 @@ internal sealed record ReaderIntelligenceCardState(
 
     public MailSuggestionViewModel? Primary => Suggestions.Count > 0 ? Suggestions[0] : null;
 
+    /// <summary>A summary the device's own model made; shown only while Wino Intelligence has none.</summary>
+    public string DeviceLineText { get; init; } = string.Empty;
+
+    public bool IsDeviceLineBusy { get; init; }
+
     public bool HasSummary => IsIntelligenceVisible && Header.HasBriefingFact;
+
+    public bool HasDeviceLine => !HasSummary && DeviceLineText.Length > 0;
+
+    /// <summary>A suggestion keeps the line until the summary is there.</summary>
+    public bool ShowsDeviceProgress => IsDeviceLineBusy && !HasSummary && !HasDeviceLine && !HasSuggestions;
 
     public bool CanTranslate => IsIntelligenceVisible && Header.IsTranslateAvailable;
 
@@ -40,7 +50,8 @@ internal sealed record ReaderIntelligenceCardState(
 
     public bool CanProcess => IsIntelligenceVisible && Header.CanRequestProcessing && !HasSuggestions;
 
-    public string StatusText => IsIntelligenceVisible && !HasSummary && !HasSuggestions ? WinoIntelligenceHeaderText.Subtitle(Header.ProcessingState) : string.Empty;
+    public string StatusText => ShowsDeviceProgress ? Translator.WinoIntelligence_Summarizing
+        : IsIntelligenceVisible && !HasSummary && !HasDeviceLine && !HasSuggestions ? WinoIntelligenceHeaderText.Subtitle(Header.ProcessingState) : string.Empty;
 
     public static ReaderIntelligenceCardState Empty { get; } = new(WinoIntelligenceHeaderState.Empty, false, [], false,
         string.Empty, WinoIconGlyph.None, string.Empty, false, false, string.Empty, string.Empty, string.Empty);
@@ -61,9 +72,13 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
     /// <summary>At this width and below the line and the labels move under the first line, as on Windows.</summary>
     private const double NarrowWidth = 540;
 
+    /// <summary>An attributed text ignores the label's own line break mode and would lose its last words without an ellipsis.</summary>
+    private static readonly NSParagraphStyle CutAtEnd = new NSMutableParagraphStyle { LineBreakMode = NSLineBreakMode.TruncatingTail };
+
     private readonly ToggleRow _row;
     private readonly NSStackView _rowStack;
     private readonly WinoIconView _sparkle;
+    private readonly NSImageView _deviceIcon;
     private readonly NSButton _lead;
     private readonly NSStackView _leadStatus;
     private readonly WinoIconView _leadStatusIcon;
@@ -125,6 +140,9 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
 
         _sparkle = new WinoIconView(WinoIconGlyph.Sparkle, 14, QuietText) { AccessibilityElement = false };
         _sparkle.ToolTip = Translator.WinoIntelligence_HeaderTitle;
+        _deviceIcon = WinoStyle.SymbolView("apple.intelligence", null, 13, QuietText);
+        _deviceIcon.AccessibilityElement = false;
+        WinoLayout.Size(_deviceIcon, 14, 16);
         _lead = LinkButton(string.Empty, WinoIconGlyph.None);
         _lead.Activated += (_, _) => LeadInvoked?.Invoke(this, EventArgs.Empty);
         _leadStatusIcon = new WinoIconView(WinoIconGlyph.Checkmark, 12, WinoStyle.Success);
@@ -151,10 +169,11 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
 
         var spacer = WinoLayout.Spacer();
         spacer.SetContentHuggingPriorityForOrientation(1, NSLayoutConstraintOrientation.Horizontal);
-        var rowStack = _rowStack = WinoLayout.HStack(8, _sparkle, _lead, _leadStatus, _statusSpinner, _line, _tiles, spacer, _translate, _summarize, _chevron);
+        var rowStack = _rowStack = WinoLayout.HStack(8, _sparkle, _deviceIcon, _lead, _leadStatus, _statusSpinner, _line, _tiles, spacer, _translate, _summarize, _chevron);
         rowStack.Alignment = NSLayoutAttribute.CenterY;
         rowStack.Distribution = NSStackViewDistribution.Fill;
         rowStack.DetachesHiddenViews = true;
+        rowStack.HeightAnchor.ConstraintGreaterThanOrEqualTo(24).Active = true;
         rowStack.SetCustomSpacing(10, _line);
         rowStack.SetCustomSpacing(2, _translate);
         rowStack.SetCustomSpacing(2, _summarize);
@@ -298,7 +317,7 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
     /// <summary>One line for the debug bridge.</summary>
     public string Dump()
         => $"content={HasContent} row={!_row.Hidden} narrow={_narrow} expanded={_expanded} lead=\"{_lead.Title}\" line=\"{_fullLine.StringValue}\" tiles={_tiles.ArrangedSubviews.Length + _tilesBelow.ArrangedSubviews.Length} " +
-           $"facts={_facts.ArrangedSubviews.Length} translate={!_translate.Hidden} summarize={!_summarize.Hidden} chevron={!_chevron.Hidden} corner={!CornerButtons.Hidden}";
+           $"facts={_facts.ArrangedSubviews.Length} translate={!_translate.Hidden} summarize={!_summarize.Hidden} chevron={!_chevron.Hidden} corner={!CornerButtons.Hidden} device={!_deviceIcon.Hidden}";
 
     public void ToggleExpanded()
     {
@@ -335,6 +354,9 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
 
     private bool IsRowEmpty => !HasLead && _fullLine.StringValue.Length == 0 && _tiles.ArrangedSubviews.Length == 0 && _tilesBelow.ArrangedSubviews.Length == 0 && _state.StatusText.Length == 0;
 
+    /// <summary>With only the icon before it the line keeps its place, or the icon would stand alone above it.</summary>
+    private bool IsLineBelow => _narrow && !(_state.HasDeviceLine && !HasLead);
+
     private bool HasLead => _state.HasSuggestions || _state.CanProcess;
 
     private void Sync()
@@ -348,9 +370,15 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
             SyncLine(state);
             SyncTiles(state);
 
-            var running = state.IsIntelligenceVisible && state.Header.IsProcessingRunning && !state.HasSummary && !state.HasSuggestions;
+            var running = state.ShowsDeviceProgress
+                || (state.IsIntelligenceVisible && state.Header.IsProcessingRunning && !state.HasSummary && !state.HasDeviceLine && !state.HasSuggestions);
             _statusSpinner.Hidden = !running;
             if (running) _statusSpinner.StartAnimation(this); else _statusSpinner.StopAnimation(this);
+
+            // The icon says whose model wrote the line: Apple's for the device's, the sparkle for Wino Intelligence.
+            var isDeviceLine = state.HasDeviceLine || state.ShowsDeviceProgress;
+            _sparkle.Hidden = isDeviceLine;
+            _deviceIcon.Hidden = !isDeviceLine;
 
             var rowEmpty = IsRowEmpty;
             var hasPanel = (_summaryOpen && state.CanSummarize) || (_translateOpen && state.CanTranslate) || state.Header.HasTranslationResult;
@@ -412,10 +440,10 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
     {
         NSAttributedString text;
         string plain;
-        if (state.HasSummary)
+        if (state.HasSummary || state.HasDeviceLine)
         {
-            plain = state.Header.BriefingFactText;
-            text = new NSAttributedString(plain, new NSStringAttributes { Font = WinoStyle.Body, ForegroundColor = WinoStyle.PrimaryText });
+            plain = state.HasSummary ? state.Header.BriefingFactText : state.DeviceLineText;
+            text = new NSAttributedString(plain, new NSStringAttributes { Font = WinoStyle.Body, ForegroundColor = WinoStyle.PrimaryText, ParagraphStyle = IsLineBelow ? null : CutAtEnd });
         }
         else if (state.Primary is { } primary && !state.IsLeadFact)
         {
@@ -433,8 +461,8 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
             text = new NSAttributedString(plain, new NSStringAttributes { Font = WinoStyle.Body, ForegroundColor = QuietText });
         }
 
-        var shown = _narrow ? _lineBelow : _line;
-        var other = _narrow ? _line : _lineBelow;
+        var shown = IsLineBelow ? _lineBelow : _line;
+        var other = IsLineBelow ? _line : _lineBelow;
         if (shown.StringValue != plain || !(shown.AttributedStringValue?.IsEqual(text) ?? false)) shown.AttributedStringValue = text;
         shown.Hidden = plain.Length == 0;
         shown.ToolTip = plain.Length == 0 ? null : plain;
@@ -638,10 +666,12 @@ internal sealed class ReaderIntelligenceCard : WinoSurfaceView
     public override void Layout()
     {
         base.Layout();
+        // The line's own frame is one layout pass behind the card's.
+        _row.LayoutSubtreeIfNeeded();
         var narrow = Bounds.Width > 0 && Bounds.Width <= NarrowWidth;
         // The opened part repeats the line when the row cut it (two lines when narrow).
-        var cut = narrow
-            ? !_lineBelow.Hidden && _lineBelow.Frame.Width > 0 && _lineBelow.AttributedStringValue.Size.Width > 2 * _lineBelow.Frame.Width
+        var cut = !_lineBelow.Hidden
+            ? _lineBelow.Frame.Width > 0 && _lineBelow.AttributedStringValue.Size.Width > 2 * _lineBelow.Frame.Width
             : !_line.Hidden && _line.Frame.Width > 0 && _line.AttributedStringValue.Size.Width > _line.Frame.Width + 0.5;
         if (cut == _lineCut && narrow == _narrow) return;
         _lineCut = cut;

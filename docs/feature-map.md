@@ -15,6 +15,7 @@ Values: `yes`, `partial`, `no`, and `?` when the guide does not confirm it (see 
 | [Add an account](feature-guide.md#add-an-account) | Type your address; Wino finds the provider and signs in. | yes | yes | yes | yes | yes | yes |
 | [Supported providers](feature-guide.md#supported-providers) | Outlook, Gmail, IMAP, POP3, Exchange, local and known IMAP providers. | yes | yes | partial | partial | yes | yes |
 | [Import from other mail apps](feature-guide.md#import-from-other-mail-apps) | Set up accounts found in another mail app. | yes | partial | no | no | no | yes |
+| [Import mail from an Outlook data file](feature-guide.md#import-mail-from-an-outlook-data-file) | Copy the mail and folders of a .pst or .ost file to an account. | yes | yes | no | no | no | yes |
 | [Restore a backup](feature-guide.md#restore-a-backup) | Restore accounts and settings from a file or Wino Account. | yes | yes | partial | partial | partial | yes |
 
 ## Wino Account
@@ -61,10 +62,12 @@ Values: `yes`, `partial`, `no`, and `?` when the guide does not confirm it (see 
 | [Snooze](feature-guide.md#snooze) | Hide a conversation until a chosen time. | yes | yes | yes | yes | yes | yes |
 | [Follow-up reminder](feature-guide.md#follow-up-reminder) | Bring back a sent message if nobody replies. | yes | yes | yes | yes | yes | yes |
 | [Ignore conversation](feature-guide.md#ignore-conversation) | Archive a conversation and keep later replies out. | yes | yes | yes | yes | yes | yes |
+| [Mailing lists](feature-guide.md#mailing-lists) | Scan the mail on the device for senders with an unsubscribe link, with bulk unsubscribe. | yes | yes | no | no | no | yes |
 | [Block sender](feature-guide.md#block-sender) | Move a sender's new mail to Junk. | yes | yes | yes | yes | yes | yes |
 | [Focused Inbox](feature-guide.md#focused-inbox) | Split the Outlook Inbox into Focused and Other. | yes | yes | yes | yes | yes | yes |
 | [Search](feature-guide.md#search) | Local and online mail search with scope and filters. | yes | yes | yes | yes | yes | yes |
 | [Full-content search](feature-guide.md#full-content-search) | Automatic, with no setting: downloads synchronized mail in the background and searches its full content on the device, with people matched across their addresses and `from:`, `to:`, `cc:`, `bcc:`, `has:attachment` and `filename:` operators. | yes | yes | no | no | no | yes |
+| [Smart Search](feature-guide.md#smart-search) | Ask a question about your mail in the search box and get an answer with the mails it comes from. Needs Wino Intelligence. | yes | yes | no | no | no | yes |
 | [Reading pane and reader](feature-guide.md#reading-pane-and-reader) | Shows the open message, attachments and unsubscribe. | yes | yes | partial | ? | partial | yes |
 | [Copy attachment](feature-guide.md#reading-pane-and-reader) | Copy a received attachment as a file and paste it into a folder or another app. | yes | yes | yes | yes | yes | yes |
 | [Attachment save folder](feature-guide.md#rendering-settings) | Save attachments straight into a chosen folder instead of asking each time. | yes | yes | no | no | no | yes |
@@ -77,7 +80,7 @@ Values: `yes`, `partial`, `no`, and `?` when the guide does not confirm it (see 
 | [Remote content and sender rules](feature-guide.md#remote-content-and-sender-rules) | Block remote content and trackers; per-sender rules. | yes | yes | yes | yes | yes | yes |
 | [Read receipts](feature-guide.md#read-receipts) | Answer read receipt requests and choose a default. | yes | yes | yes | yes | yes | yes |
 | [Smart content in messages](feature-guide.md#smart-content-in-messages) | Booking cards, copy code, dates and clickable links. | partial | yes | partial | partial | partial | partial |
-| [Rendering settings](feature-guide.md#rendering-settings) | Fonts, message dark mode, earlier messages and writing options. | yes | yes | yes | yes | yes | yes |
+| [Rendering settings](feature-guide.md#rendering-settings) | Fonts, message dark mode, earlier messages (with three styles on Windows, macOS and Linux) and writing options. | yes | yes | yes | yes | yes | yes |
 | [Spell check in several languages](feature-guide.md#rendering-settings) | Check spelling in more than one language at once. | yes | yes | no | no | no | yes |
 | [Mail preferences](feature-guide.md#mail-preferences) | Startup item, sync interval, undo, mark as read, delete protection. | yes | yes | yes | yes | yes | yes |
 | [Compose](feature-guide.md#compose) | Write, reply and forward with formatting and attachments. | yes | yes | partial | partial | partial | yes |
@@ -98,6 +101,7 @@ Values: `yes`, `partial`, `no`, and `?` when the guide does not confirm it (see 
 | [Mail filters (rules)](feature-guide.md#mail-filters-rules) | Rules that act on incoming mail. | yes | yes | yes | yes | yes | yes |
 | [Categories](feature-guide.md#categories) | Colored categories on messages, managed per account. | yes | yes | yes | yes | ? | yes |
 | [S/MIME signing and encryption](feature-guide.md#smime-signing-and-encryption) | Sign and encrypt messages with certificates. | yes | yes | no | no | no | yes |
+| [OpenPGP signing and encryption](feature-guide.md#openpgp-signing-and-encryption) | Read, sign and encrypt messages with OpenPGP (PGP) keys. | yes | yes | no | no | no | yes |
 | [Meeting invitations in mail](feature-guide.md#meeting-invitations-in-mail) | Answer invitations from the message. | yes | yes | yes | yes | yes | partial |
 | [Create a task or event from a message](feature-guide.md#create-a-task-or-event-from-a-message) | Turn a message into a linked task or event. | yes | yes | yes | yes | yes | yes |
 | [Storage](feature-guide.md#storage) | Delete downloaded message content. | yes | yes | yes | yes | yes | yes |
@@ -147,7 +151,9 @@ Values: `yes`, `partial`, `no`, and `?` when the guide does not confirm it (see 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Switching apps](feature-guide.md#switching-apps) | Move between Mail, Calendar, People and To Do. | yes | yes | yes | yes | yes | yes |
 | [Show or hide app modes](feature-guide.md#show-or-hide-app-modes) | Choose which modes the app switcher shows. | yes | yes | ? | ? | ? | yes |
+| [Modes in their own windows](feature-guide.md#modes-in-their-own-windows) | Open Mail, Calendar, People or To Do in a window of its own, one window per mode. | yes | no | no | no | no | no |
 | [Separate taskbar entries per mode (Windows)](feature-guide.md#separate-taskbar-entries-per-mode-windows) | A taskbar icon for each mode. | yes | no | no | no | no | no |
+| [Software rendering (Windows)](feature-guide.md#software-rendering-windows) | Draw emails without the graphics card when its driver fails. | yes | no | no | no | no | no |
 
 ## Wino Intelligence
 
@@ -159,14 +165,17 @@ Values: `yes`, `partial`, `no`, and `?` when the guide does not confirm it (see 
 | [Daily briefing](feature-guide.md#daily-briefing) | Daily summary of the messages that matter. | yes | yes | yes | yes | yes | yes |
 | [Summaries and translations](feature-guide.md#summaries-and-translations) | Summarize or translate the open message. | yes | yes | yes | yes | yes | yes |
 | [Rewrite](feature-guide.md#rewrite) | Rewrite a draft for tone and clarity. | yes | yes | yes | yes | ? | yes |
-| [Wino Assistant](feature-guide.md#wino-assistant) | Type or speak requests that Wino carries out. | yes | yes | no | no | no | partial |
-| [What Wino remembers](feature-guide.md#what-wino-remembers) | Review and forget what the assistant remembers. | yes | yes | no | no | no | yes |
+| [Wino Assistant](feature-guide.md#wino-assistant) | Type or speak requests that Wino carries out, and questions that Smart Search answers. | yes | yes | no | no | no | partial |
+| [What Wino remembers](feature-guide.md#what-wino-remembers) | Review, forget and back up what Smart Search and Wino Assistant remember about people, accounts and folders. | yes | yes | no | no | no | yes |
+| [MCP Server](feature-guide.md#mcp-server) | Let AI apps on this computer, such as Claude, read and change mail, calendar and tasks. | yes | yes | no | no | no | yes |
 
 ## Local AI
 
 | Feature | What it is | Windows | macOS | iPhone | iPad | Android | Linux |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [AI Features](feature-guide.md#ai-features) | Pro: one switch for Wino's own small models, built into the app, that run on the device and read all seven languages. | yes | yes | no | no | no | yes |
+| [On-Device AI settings](feature-guide.md#on-device-ai-settings) | The switches for the AI that runs on the device, on the AI Features page: Wino's own models and the system's model. | yes | yes | yes | yes | no | partial |
+| [Short summary](feature-guide.md#short-summary) | Free: one line about an opened mail, made by Apple Intelligence or by the Windows AI model on a Copilot+ PC. | yes | yes | yes | yes | no | no |
+| [Wino AI features](feature-guide.md#wino-ai-features) | Pro: one switch for Wino's own small models, built into the app, that run on the device and read all seven languages. | yes | yes | yes | yes | no | yes |
 | [Smart labels on this device](feature-guide.md#smart-labels-on-this-device) | Pro: the local model reads every downloaded mail once and shows smart label chips in the mail list, without Wino Intelligence: categories, the action to take ("Sign", "Reply"), a one-time code to copy and potential junk. | yes | yes | ? | ? | no | yes |
 | [Dates found in messages](feature-guide.md#dates-found-in-messages) | Dates the local model finds in a message are underlined, with Add to calendar, Create task and Copy. | yes | yes | no | no | no | yes |
 | [Checks when you send](feature-guide.md#checks-when-you-send) | Marked dates in your own text and a missing attachment. | yes | yes | no | no | no | yes |

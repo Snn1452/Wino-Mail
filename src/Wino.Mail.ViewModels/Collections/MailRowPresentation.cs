@@ -39,7 +39,11 @@ public sealed record MailRowContent(
     string AccessibilityText,
     string SnoozeText = "",
     string ConversationFolderText = "",
-    bool IsServerScheduledSend = false);
+    bool IsServerScheduledSend = false)
+{
+    /// <summary><see cref="Preview"/> is the reason Smart Search listed the mail; rows draw it in the Smart Search purple.</summary>
+    public bool IsSearchReason { get; init; }
+}
 
 /// <summary>
 /// Shared presentation rules for native mail lists and readers: thread aggregation, sender and subject
@@ -140,6 +144,7 @@ public static class MailRowPresentation
         var accessibleDate = FormatAccessibleDate(item.CreationDate);
 
         var accessible = new List<string> { sender, accessibleSubject, accessibleDate };
+        if (item.HasSearchReason) accessible.Add(item.SearchReason);
         if (unread) accessible.Add(Translator.Accessibility_MailItemReadState_Unread);
         if (flagged) accessible.Add(Translator.FilteringOption_Flagged);
         if (hasAttachments) accessible.Add(Translator.SearchBar_HasAttachments);
@@ -177,7 +182,10 @@ public static class MailRowPresentation
             string.Join(", ", accessible.Where(static part => !string.IsNullOrWhiteSpace(part))),
             snoozeText,
             conversationFolder,
-            item.IsServerScheduledSend);
+            item.IsServerScheduledSend)
+        {
+            IsSearchReason = item.HasSearchReason
+        };
     }
 
     /// <summary>"[Scheduled]", the tag a row shows before the sender for a message the server holds until its send time.</summary>
@@ -259,38 +267,27 @@ public static class MailRowPresentation
     }
 
     /// <summary>
-    /// The date a conversation child row shows under date group headers, or empty to keep the row's time.
-    /// The thread's group header stands for the day of its newest mail, so a child from an earlier day shows
-    /// its list date (<see cref="FormatListDate"/>) before the time. Without group headers every row shows
-    /// its list date already.
+    /// The date a row shows in place of its time, or empty to keep the time. A row under a header that names
+    /// its day (<see cref="MailListRow.IsDayInGroupHeader"/>) needs only the time. Every other row (search
+    /// results, "Pinned", "Last week", a letter) shows its list date (<see cref="FormatListDate"/>).
+    /// A thread's header stands for the day of its newest mail, so under a day header a conversation child
+    /// from an earlier day shows its list date before the time.
     /// </summary>
-    public static string ConversationChildDateText(
-        MailListRow row,
-        bool groupHeadersEnabled,
-        TimeFormatPreference timeFormat = TimeFormatPreference.UseLanguageCulture,
-        DateTime? today = null)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        return ConversationChildDateText(row.Kind, row.Thread, row.SourceItem, groupHeadersEnabled, timeFormat, today);
-    }
-
-    public static string ConversationChildDateText(
+    public static string RowDateText(
         MailListRowKind kind,
         MailListThread? thread,
         IMailListSourceItem? sourceItem,
-        bool groupHeadersEnabled,
+        bool isDayInGroupHeader,
         TimeFormatPreference timeFormat = TimeFormatPreference.UseLanguageCulture,
         DateTime? today = null)
     {
-        if (!groupHeadersEnabled ||
-            kind != MailListRowKind.ThreadChild ||
-            thread is not { Count: > 0 } ||
-            sourceItem is not MailItemViewModel item ||
-            item.IsDraft ||
-            item.CreationDate == default)
+        if (sourceItem is not MailItemViewModel item || item.IsDraft || item.CreationDate == default)
         {
             return string.Empty;
         }
+
+        if (!isDayInGroupHeader) return FormatListDate(item.CreationDate, timeFormat, today);
+        if (kind != MailListRowKind.ThreadChild || thread is not { Count: > 0 }) return string.Empty;
 
         var headerDay = thread.Items.Max(static leaf => leaf.DateSortKey).LocalDateTime.Date;
         if (item.DateSortKey.LocalDateTime.Date == headerDay) return string.Empty;
@@ -315,6 +312,24 @@ public static class MailRowPresentation
         var day = local.Date == DateTime.Today ? Translator.Today
             : local.Date == DateTime.Today.AddDays(-1) ? Translator.Yesterday
             : local.ToString("D", culture);
+
+        return $"{day} {FormatTime(local, timeFormat, culture)}";
+    }
+
+    /// <summary>
+    /// The reader date for a narrow place: "Today 14:05", then the month and day with the time ("Nov 19 14:05"), and the
+    /// culture's short date with the time for another year.
+    /// </summary>
+    public static string FormatShortReaderDate(DateTime value, TimeFormatPreference timeFormat = TimeFormatPreference.UseLanguageCulture)
+    {
+        if (value == default) return string.Empty;
+
+        var culture = Culture;
+        var local = value.ToLocalTime();
+        var day = local.Date == DateTime.Today ? Translator.Today
+            : local.Date == DateTime.Today.AddDays(-1) ? Translator.Yesterday
+            : local.Year == DateTime.Today.Year ? local.ToString(DateTimeDisplayFormatter.GetMonthDayPattern(culture, true), culture)
+            : local.ToString("d", culture);
 
         return $"{day} {FormatTime(local, timeFormat, culture)}";
     }

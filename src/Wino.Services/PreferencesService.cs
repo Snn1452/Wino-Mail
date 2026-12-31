@@ -287,6 +287,11 @@ public partial class PreferencesService(IConfigurationService configurationServi
         get => _configurationService.Get(nameof(IsConversationFoldingEnabled), false);
         set => SetPropertyAndSave(nameof(IsConversationFoldingEnabled), value);
     }
+    public ConversationReplyStyle ConversationReplyStyle
+    {
+        get => GetDefinedEnum(nameof(ConversationReplyStyle), ConversationReplyStyle.PictureAndTwoLines);
+        set => SetPropertyAndSave(nameof(ConversationReplyStyle), value);
+    }
     public bool IsActionCardsEnabled
     {
         get => _configurationService.Get(nameof(IsActionCardsEnabled), true);
@@ -1257,6 +1262,24 @@ public partial class PreferencesService(IConfigurationService configurationServi
     {
         get => _configurationService.Get(nameof(IsLocalAiEnabled), true);
         set => SetPropertyAndSave(nameof(IsLocalAiEnabled), value);
+    }
+
+    public bool IsDeviceAiEnabled
+    {
+        get => _configurationService.Get(nameof(IsDeviceAiEnabled), true);
+        set => SetPropertyAndSave(nameof(IsDeviceAiEnabled), value);
+    }
+
+    public bool IsDeviceSummaryEnabled
+    {
+        get => _configurationService.Get(nameof(IsDeviceSummaryEnabled), true);
+        set => SetPropertyAndSave(nameof(IsDeviceSummaryEnabled), value);
+    }
+
+    public bool IsDeviceAiTipHidden
+    {
+        get => _configurationService.Get(nameof(IsDeviceAiTipHidden), false);
+        set => SetPropertyAndSave(nameof(IsDeviceAiTipHidden), value);
     }
 
     public bool IsVoiceAutoConfirmEnabled

@@ -30,6 +30,7 @@ public static class CoreUWPContainerSetup
 
         services.AddSingleton<IWinoWindowManager, WinoWindowManager>();
         services.AddSingleton<IScreenReaderAnnouncer, Services.WinUIScreenReaderAnnouncer>();
+        services.AddSingleton<ShellWindowRegistry>();
         services.AddSingleton<IWindowsMainWindowHost, WindowsMainWindowHost>();
         // The engine host, its unsubscribe reader (in place of the header reader of the web view heads) and the
         // spell-check languages; this head supplies the Windows backend.
@@ -57,7 +58,8 @@ public static class CoreUWPContainerSetup
             AttachmentSecurityCheck: true, VoiceControl: true, AppLock: true, FlaggedMailTaskView: true, MailTriage: true,
             MailFollowUp: true, SharedMailboxSettings: true, VirtualFolders: true,
             VirtualFolderBlockSeparatorItem: true, LocalSearch: true, LocalAi: true, LocalAiMailInsights: true, CommandPalette: true,
-            SingleLineMailList: true, AccessibilityMode: true, IntelligenceAccountSetup: true));
+            SingleLineMailList: true, AccessibilityMode: true, IntelligenceAccountSetup: true,
+            MailingLists: true, McpServer: true, DeviceTextModel: true));
         // The desktop socket (Wino.PushRelay.Socket): the key is a DPAPI-protected file. ApplicationRuntimeInitialization
         // starts the socket after the relay registration in background startup.
         services.AddSingleton<IPushRelaySocketKeyStore, ProtectedFilePushRelaySocketKeyStore>();
