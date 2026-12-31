@@ -112,7 +112,11 @@ $signing = [pscustomobject]@{
 $null = Invoke-ReleaseBuild $plan $tools $signing $null
 
 $releaseDirectory = Join-Path $plan.VersionRoot $Channel
-$bundleName = [string]$plan.SideloadChannels[0].FolderName
+$selectedChannel = @($plan.SideloadChannels | Where-Object { $_.Name -ceq $Channel })
+if ($selectedChannel.Count -ne 1) {
+    throw "The Release plan does not contain exactly one $Channel package channel."
+}
+$bundleName = [string]$selectedChannel[0].FolderName
 $bundlePath = Join-Path $releaseDirectory "$bundleName.msixbundle"
 $certificatePath = Join-Path $releaseDirectory 'WinoMail_ReleaseSigning.cer'
 foreach ($path in @($bundlePath, $certificatePath)) {

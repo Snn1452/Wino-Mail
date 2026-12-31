@@ -934,7 +934,7 @@ function Invoke-ReleaseBuild {
                 }
             }
             else { $storeHashes = $hashes }
-            $stage = 'Azure signing'
+            $stage = 'Persistent Release signing'
             Sign-SideloadRelease $bundle $Plan $Tools $Signing $channelStage $channel.Name
             $signedHash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash
             $folder = Join-Path $staging "ready/$($channel.Name)"

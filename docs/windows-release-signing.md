@@ -39,7 +39,7 @@ git tag sideload/v2.2.26.0
 git push origin sideload/v2.2.26.0
 ~~~
 
-Use each version tag once. Existing tags and Releases are immutable; the workflow refuses to overwrite an existing Release. A failed workflow can be rerun from GitHub Actions after correcting the issue. It publishes only after compilation, persistent signing, timestamp verification, package inventory, installation, and BackgroundSyncHost runtime checks all pass.
+Use each version tag once. Published Releases are immutable. If a workflow fails after creating its draft Release, rerun that failed workflow: it resumes the draft, replaces assets with the same names, verifies the complete asset list, and only then publishes it. A published Release is never overwritten. Publishing happens only after compilation, persistent signing, timestamp verification, package inventory, installation, and BackgroundSyncHost runtime checks all pass.
 
 The resulting GitHub Release contains the MSIXBundle, the public signing certificate, the installer ZIP, metadata, inventory, and SHA-256 checksums.
 

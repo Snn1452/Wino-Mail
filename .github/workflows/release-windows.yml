@@ -28,6 +28,12 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.100
+      - name: Keep NuGet packages on the runner temporary drive
+        shell: pwsh
+        run: |
+          $nugetPackages = Join-Path $env:RUNNER_TEMP 'nuget-packages'
+          New-Item -ItemType Directory -Path $nugetPackages -Force | Out-Null
+          "NUGET_PACKAGES=$nugetPackages" >> $env:GITHUB_ENV
 
       - name: Validate tag and import the persistent signing identity
         shell: pwsh
@@ -65,10 +71,24 @@ jobs:
           }
           $profile = if ($channel -eq 'Beta') { $betaProfile } else { $sideloadProfile }
 
-          $existingRelease = @(& gh release view $tag --repo $env:GITHUB_REPOSITORY 2>&1)
+          $repository = $env:GITHUB_REPOSITORY
+          $existingReleaseJson = & gh api "repos/$repository/releases/tags/$tag" 2>$null
           if ($LASTEXITCODE -eq 0) {
-            throw "Release $tag already exists. Existing Release assets are immutable; no assets will be overwritten."
+            $existingRelease = ($existingReleaseJson -join [Environment]::NewLine) | ConvertFrom-Json
+            if (-not [bool]$existingRelease.draft) {
+              throw "Release $tag is already published. Published Release assets are immutable."
+            }
+            $expectedPrerelease = $channel -eq 'Beta'
+            if ([bool]$existingRelease.prerelease -ne $expectedPrerelease) {
+              throw "Existing draft Release $tag has the wrong channel."
+            }
+            $existingReleaseId = [string]$existingRelease.id
+            Write-Host "Resuming existing draft Release $tag (ID $existingReleaseId)."
           }
+          else {
+            $existingReleaseId = ''
+          }
+          "EXISTING_RELEASE_ID=$existingReleaseId" >> $env:GITHUB_ENV
 
           $pfxPath = Join-Path $env:RUNNER_TEMP 'WinoMail_ReleaseSigning.pfx'
           $pfxBytes = [Convert]::FromBase64String($env:WINO_RELEASE_SIGNING_PFX_BASE64)
@@ -246,15 +266,66 @@ jobs:
             $notes = "Wino Mail $env:RELEASE_CHANNEL $env:RELEASE_VERSION for Windows x64."
           }
           $notes += [Environment]::NewLine + [Environment]::NewLine + 'The installer archive contains the public certificate, integrity metadata, dependencies, and an in-place installer. It does not uninstall the existing package.'
-          $releaseArgs = @('release', 'create', $env:RELEASE_TAG, '--repo', $env:GITHUB_REPOSITORY, '--title', $title, '--notes', $notes, '--verify-tag')
-          if ($env:RELEASE_CHANNEL -eq 'Beta') { $releaseArgs += '--prerelease' }
-          $releaseArgs += $assets
-          & gh @releaseArgs
-          if ($LASTEXITCODE -ne 0) { throw "GitHub Release $env:RELEASE_TAG could not be published." }
+          $repository = $env:GITHUB_REPOSITORY
+          $expectedAssets = @($assets | ForEach-Object { [IO.Path]::GetFileName($_) })
+          $releaseId = $env:EXISTING_RELEASE_ID
 
-          $release = & gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json tagName,name,isPrerelease,assets
-          if ($LASTEXITCODE -ne 0) { throw 'The new Release could not be read back after publication.' }
-          $release | Write-Host
+          if ([string]::IsNullOrWhiteSpace($releaseId)) {
+            $releaseArgs = @('release', 'create', $env:RELEASE_TAG, '--repo', $repository, '--title', $title, '--notes', $notes, '--draft', '--verify-tag')
+            if ($env:RELEASE_CHANNEL -eq 'Beta') { $releaseArgs += '--prerelease' }
+            $releaseArgs += $assets
+            & gh @releaseArgs
+            if ($LASTEXITCODE -ne 0) { throw "Draft GitHub Release $env:RELEASE_TAG could not be created." }
+
+            $releaseJson = & gh api "repos/$repository/releases/tags/$env:RELEASE_TAG"
+            if ($LASTEXITCODE -ne 0) { throw 'The draft Release was created but could not be read back.' }
+            $release = ($releaseJson -join [Environment]::NewLine) | ConvertFrom-Json
+            $releaseId = [string]$release.id
+          }
+          else {
+            $expectedAssetNames = @($expectedAssets)
+            $existingAssetsJson = & gh api "repos/$repository/releases/$releaseId/assets?per_page=100"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read the current draft Release asset list.' }
+            $existingAssetsText = $existingAssetsJson -join [Environment]::NewLine
+            $existingAssets = @($existingAssetsText | ConvertFrom-Json)
+            foreach ($existingAsset in $existingAssets) {
+              if ($expectedAssetNames -notcontains [string]$existingAsset.name) {
+                gh api --method DELETE "repos/$repository/releases/assets/$($existingAsset.id)"
+                if ($LASTEXITCODE -ne 0) { throw "Could not remove obsolete draft asset $($existingAsset.name)." }
+              }
+            }
+            & gh release upload $env:RELEASE_TAG @assets --clobber --repo $repository
+            if ($LASTEXITCODE -ne 0) { throw "Assets could not be uploaded to draft Release $env:RELEASE_TAG." }
+          }
+
+          $releaseJson = & gh api "repos/$repository/releases/$releaseId"
+          if ($LASTEXITCODE -ne 0) { throw 'The draft Release could not be read back for asset verification.' }
+          $release = ($releaseJson -join [Environment]::NewLine) | ConvertFrom-Json
+          if (-not [bool]$release.draft -or [bool]$release.prerelease -ne ($env:RELEASE_CHANNEL -eq 'Beta')) {
+            throw 'The Release is not a draft for the requested channel.'
+          }
+          $actualAssets = @($release.assets | ForEach-Object { $_.name })
+          foreach ($assetName in $expectedAssets) {
+            if ($actualAssets -notcontains $assetName) { throw "The draft Release is missing required asset $assetName." }
+          }
+          foreach ($assetName in $actualAssets) {
+            if ($expectedAssets -notcontains $assetName) { throw "Unexpected stale draft asset remains: $assetName." }
+          }
+
+          $publishArgs = @('api', '--method', 'PATCH', "repos/$repository/releases/$releaseId", '-F', 'draft=false')
+          if ($env:RELEASE_CHANNEL -eq 'Sideload') { $publishArgs += @('-F', 'make_latest=true') }
+          & gh @publishArgs
+          if ($LASTEXITCODE -ne 0) { throw 'The verified Release assets are uploaded, but publishing the Release failed.' }
+
+          $publishedJson = & gh api "repos/$repository/releases/$releaseId"
+          if ($LASTEXITCODE -ne 0) { throw 'The published Release could not be read back.' }
+          $published = ($publishedJson -join [Environment]::NewLine) | ConvertFrom-Json
+          if ([bool]$published.draft -or [bool]$published.prerelease -ne ($env:RELEASE_CHANNEL -eq 'Beta') -or
+              [string]$published.tag_name -cne $env:RELEASE_TAG) {
+            throw 'The GitHub Release did not publish with the expected tag and channel.'
+          }
+          Write-Host "Published Release: $($published.html_url)"
+          Write-Host "Verified assets: $($expectedAssets -join ', ')"
 
       - name: Remove runner signing material
         if: always()

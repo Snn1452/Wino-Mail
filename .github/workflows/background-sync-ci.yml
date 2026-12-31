@@ -6,6 +6,7 @@ on:
       - feature/background-sync
     paths:
       - '.github/workflows/background-sync-ci.yml'
+      - '.github/workflows/release-windows.yml'
       - 'src/**'
       - 'tests/**'
       - 'scripts/**'
@@ -143,13 +144,6 @@ jobs:
           foreach ($file in @($bundle, $certificate)) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required Sideload output is missing: $file" }
           }
-          "PACKAGE_VERSION=$version" >> $env:GITHUB_ENV
-          "BUNDLE_PATH=$((Resolve-Path -LiteralPath $bundle).Path)" >> $env:GITHUB_ENV
-          "CERTIFICATE_PATH=$((Resolve-Path -LiteralPath $certificate).Path)" >> $env:GITHUB_ENV
-          "SIDELOAD_RELEASE_DIR=$((Resolve-Path -LiteralPath $releaseDirectory).Path)" >> $env:GITHUB_ENV
-          "bundle=$((Resolve-Path -LiteralPath $bundle).Path)" >> $env:GITHUB_OUTPUT
-          "certificate=$((Resolve-Path -LiteralPath $certificate).Path)" >> $env:GITHUB_OUTPUT
-          "metadata=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'artifact-metadata.json')" >> $env:GITHUB_OUTPUT
           "inventory=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'package-content-inventory.csv')" >> $env:GITHUB_OUTPUT
           pwsh -NoProfile -File .\tests\scripts\Write-SideloadPackageInventory.ps1 -BundlePath $bundle -OutputPath (Join-Path $releaseDirectory 'package-content-inventory.csv')
           if ($LASTEXITCODE -ne 0) { throw 'Sideload package inventory validation failed.' }
@@ -180,35 +174,6 @@ jobs:
           pwsh -NoProfile -File .\\tests\\scripts\\Test-Sideload-BackgroundSyncHost.ps1 -CertificateThumbprint $env:CERT_THUMBPRINT
           if ($LASTEXITCODE -ne 0) { throw 'Packaged BackgroundSyncHost runtime tests failed.' }
 
-      - name: Create artifact provenance metadata
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $signature = Get-AuthenticodeSignature -LiteralPath $env:BUNDLE_PATH
-          if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Thumbprint -cne $env:CERT_THUMBPRINT) {
-            throw 'The tested bundle signature does not match the ephemeral certificate.'
-          }
-          $metadata = [ordered]@{
-            SchemaVersion = 1
-            CommitSha = $env:GITHUB_SHA
-            RuntimeRunId = [long]$env:GITHUB_RUN_ID
-            PackageName = 'WinoMail.Sideload'
-            PackageFamilyName = 'WinoMail.Sideload_7rjpmfvdmr0e4'
-            Publisher = $env:PACKAGE_PUBLISHER
-            Architecture = 'x64'
-            PackageVersion = $env:PACKAGE_VERSION
-            BundleFile = [IO.Path]::GetFileName($env:BUNDLE_PATH)
-            BundleSha256 = (Get-FileHash -LiteralPath $env:BUNDLE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
-            BundleSizeBytes = (Get-Item -LiteralPath $env:BUNDLE_PATH).Length
-            TestCertificateFile = [IO.Path]::GetFileName($env:CERTIFICATE_PATH)
-            TestCertificateThumbprint = $env:CERT_THUMBPRINT
-            TestCertificateSha256 = (Get-FileHash -LiteralPath $env:CERTIFICATE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
-            NotForDistribution = $true
-            SigningPurpose = 'Ephemeral CI-only smoke test; not a GitHub Release.'
-          }
-          $metadataPath = Join-Path $env:SIDELOAD_RELEASE_DIR 'artifact-metadata.json'
-          $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $metadataPath -Encoding utf8
-
       - name: Upload Sideload package inventory, including rejected package builds
         if: always() && steps.build-sideload.outputs.inventory != ''
         uses: actions/upload-artifact@v4
@@ -217,19 +182,6 @@ jobs:
           path: ${{ steps.build-sideload.outputs.inventory }}
           if-no-files-found: warn
           retention-days: 14
-
-      - name: Upload the CI-only Sideload smoke-test artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: CI-Only-Sideload-Smoke-Test
-          path: |
-            ${{ steps.build-sideload.outputs.bundle }}
-            ${{ steps.build-sideload.outputs.certificate }}
-            ${{ steps.build-sideload.outputs.metadata }}
-            ${{ steps.build-sideload.outputs.inventory }}
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
 
       - name: Remove Sideload package and ephemeral certificates
         if: always()
@@ -245,26 +197,3 @@ jobs:
                 ForEach-Object { Remove-Item -LiteralPath "$store\$($_.Thumbprint)" -Force -ErrorAction SilentlyContinue }
             }
           }
-
-  retire-versioned-branches:
-    name: Retire superseded versioned branches
-    needs:
-      - release-validation
-      - sideload-runtime
-    if: success()
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Delete superseded versioned branches
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-        shell: bash
-        run: |
-          for branch in feature/2.2.23-background-sync feature/2.2.26-background-sync; do
-            if gh api "repos/${REPOSITORY}/git/ref/heads/${branch}" >/dev/null 2>&1; then
-              gh api --method DELETE "repos/${REPOSITORY}/git/refs/heads/${branch}"
-              echo "Deleted superseded branch ${branch}."
-            fi
-          done
