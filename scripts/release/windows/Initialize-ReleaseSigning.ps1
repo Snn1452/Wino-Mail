@@ -44,7 +44,7 @@ if ((Test-Path -LiteralPath $pfxPath) -or (Test-Path -LiteralPath $cerPath)) {
     throw "Signing output already exists in $OutputDirectory. No existing certificate or private key was overwritten."
 }
 
-$password = Read-Host 'Create a strong password for the backup PFX (at least 16 characters)' -AsSecureString
+$password = Read-Host 'Create a PFX backup passphrase (16+ characters; several unrelated words are fine)' -AsSecureString
 if ($password.Length -lt 16) { throw 'The PFX backup password must contain at least 16 characters.' }
 
 $certificateParameters = @{

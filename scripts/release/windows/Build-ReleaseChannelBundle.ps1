@@ -13,7 +13,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$releaseScript = Join-Path $PSScriptRoot '..\..\scripts\release\windows\build-releases.ps1'
+$repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
+$releaseScript = Join-Path $PSScriptRoot 'build-releases.ps1'
 $releaseOutputRoot = Join-Path $env:RUNNER_TEMP 'Wino Verified Releases'
 $buildParameters = @{
     NonInteractive = $true
@@ -23,7 +24,7 @@ $buildParameters = @{
 }
 if ($Channel -eq 'Beta') {
     $buildParameters.Beta = $true
-    $buildParameters.BetaAssetsPath = Join-Path $PSScriptRoot '..\..\scripts\release\Assets\Beta'
+    $buildParameters.BetaAssetsPath = Join-Path $repositoryRoot 'scripts\release\Assets\Beta'
 }
 else {
     $buildParameters.Sideload = $true
