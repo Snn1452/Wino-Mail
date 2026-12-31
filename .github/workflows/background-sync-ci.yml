@@ -1,20 +1,7 @@
 name: Windows Background Sync CI
 
 on:
-  push:
-    branches:
-      - feature/background-sync
-    paths:
-      - '.github/workflows/background-sync-ci.yml'
-      - '.github/workflows/release-windows.yml'
-      - 'src/**'
-      - 'tests/**'
-      - 'scripts/**'
-      - 'build/**'
-      - 'Directory.*'
-      - 'WinoMail.slnx'
-      - 'global.json'
-      - 'nuget.config'
+  workflow_call:
   workflow_dispatch:
 
 permissions:

@@ -7,6 +7,8 @@ on:
     tags:
       - 'beta/v*'
       - 'sideload/v*'
+    paths-ignore:
+      - '.github/workflows/background-sync-ci.yml'
 
 permissions:
   contents: write
@@ -16,6 +18,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  background-sync-ci:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/background-sync' && !contains(github.event.head_commit.message, '[publish-sideload]')
+    uses: ./.github/workflows/background-sync-ci.yml
+
   release:
     if: startsWith(github.ref, 'refs/tags/') || (github.ref == 'refs/heads/feature/background-sync' && contains(github.event.head_commit.message, '[publish-sideload]'))
     name: Build, install-test, and publish signed Windows Release
@@ -37,6 +43,32 @@ jobs:
           $nugetPackages = Join-Path $env:RUNNER_TEMP 'nuget-packages'
           New-Item -ItemType Directory -Path $nugetPackages -Force | Out-Null
           "NUGET_PACKAGES=$nugetPackages" >> $env:GITHUB_ENV
+
+      - name: Verify Release scripts and solution compatibility
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $paths = @(
+            'scripts/release/windows/Initialize-ReleaseSigning.ps1'
+            'scripts/release/windows/Build-ReleaseChannelBundle.ps1'
+            'scripts/release/windows/Install-WinoMailRelease.ps1'
+            'tests/scripts/Test-ReleaseChannelBackgroundSyncHost.ps1'
+          )
+          foreach ($path in $paths) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required Release script is missing: $path" }
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $path).Path, [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $details = ($parseErrors | ForEach-Object { "{0}:{1}: {2}" -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message }) -join [Environment]::NewLine
+              throw ("PowerShell parser errors in " + $path + [Environment]::NewLine + $details)
+            }
+            Write-Host "PowerShell syntax OK: $path"
+          }
+
+          $nugetConfigPath = Join-Path $env:GITHUB_WORKSPACE 'nuget.config'
+          dotnet build WinoMail.slnx --configuration Release --verbosity minimal /m:1 /p:Platform=x64 /p:UseNativeAot=false /p:EnableMsixTooling=false /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false "/p:RestoreConfigFile=$nugetConfigPath"
+          if ($LASTEXITCODE -ne 0) { throw 'Release solution compatibility build failed.' }
 
       - name: Validate tag and import the persistent signing identity
         shell: pwsh
@@ -296,10 +328,15 @@ jobs:
             & gh @releaseArgs
             if ($LASTEXITCODE -ne 0) { throw "Draft GitHub Release $env:RELEASE_TAG could not be created." }
 
-            $releaseJson = & gh api "repos/$repository/releases/tags/$env:RELEASE_TAG"
-            if ($LASTEXITCODE -ne 0) { throw 'The draft Release was created but could not be read back.' }
-            $release = ($releaseJson -join [Environment]::NewLine) | ConvertFrom-Json
-            $releaseId = [string]$release.id
+            $releaseListJson = & gh api "repos/$repository/releases?per_page=100"
+            if ($LASTEXITCODE -ne 0) { throw 'The draft Release was created but the Releases list could not be read back.' }
+            $releaseList = ($releaseListJson -join [Environment]::NewLine) | ConvertFrom-Json
+            $createdReleases = @($releaseList | Where-Object { [string]$_.tag_name -ceq $env:RELEASE_TAG })
+            if ($createdReleases.Count -ne 1) {
+              throw "Expected exactly one draft Release for $env:RELEASE_TAG after creation; found $($createdReleases.Count)."
+            }
+            $releaseId = [string]$createdReleases[0].id
+            if ([string]::IsNullOrWhiteSpace($releaseId)) { throw "The draft Release for $env:RELEASE_TAG has no database ID." }
           }
           else {
             $expectedAssetNames = @($expectedAssets)
@@ -308,13 +345,22 @@ jobs:
             $existingAssetsText = $existingAssetsJson -join [Environment]::NewLine
             $existingAssets = @($existingAssetsText | ConvertFrom-Json)
             foreach ($existingAsset in $existingAssets) {
-              if ($expectedAssetNames -notcontains [string]$existingAsset.name) {
-                gh api --method DELETE "repos/$repository/releases/assets/$($existingAsset.id)"
-                if ($LASTEXITCODE -ne 0) { throw "Could not remove obsolete draft asset $($existingAsset.name)." }
-              }
+              gh api --method DELETE "repos/$repository/releases/assets/$($existingAsset.id)"
+              if ($LASTEXITCODE -ne 0) { throw "Could not remove draft asset $($existingAsset.name)." }
             }
-            & gh release upload $env:RELEASE_TAG @assets --clobber --repo $repository
-            if ($LASTEXITCODE -ne 0) { throw "Assets could not be uploaded to draft Release $env:RELEASE_TAG." }
+
+            $uploadHeaders = @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept = 'application/vnd.github+json'
+              'X-GitHub-Api-Version' = '2022-11-28'
+            }
+            foreach ($asset in $assets) {
+              $assetName = [IO.Path]::GetFileName($asset)
+              $escapedAssetName = [Uri]::EscapeDataString($assetName)
+              $uploadUri = "https://uploads.github.com/repos/$repository/releases/$releaseId/assets?name=$escapedAssetName"
+              Invoke-RestMethod -Uri $uploadUri -Method Post -Headers $uploadHeaders -ContentType 'application/octet-stream' -InFile $asset | Out-Null
+              Write-Host "Uploaded Release asset by ID: $assetName"
+            }
           }
 
           $releaseJson = & gh api "repos/$repository/releases/$releaseId"
