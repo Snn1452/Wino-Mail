@@ -2,7 +2,7 @@
   <!-- Wino.AI, the local model host with its contracts: what Wino.Services references. -->
   <Import Project="Wino.AI.Root.props" Condition="'$(WinoAiRootImported)' != 'true'" />
   <ItemGroup Condition="'$(WinoAiSource)' == 'Package'">
-    <PackageReference Include="Wino.AI" />
+    <PackageReference Include="Wino.AI" ExcludeAssets="contentFiles" />
   </ItemGroup>
   <ItemGroup Condition="'$(WinoAiDirectory)' != ''">
     <ProjectReference Include="$(WinoAiDirectory)src\Wino.AI\Wino.AI.csproj" />
