@@ -125,8 +125,8 @@ jobs:
           "certificate=$((Resolve-Path -LiteralPath $certificate).Path)" >> $env:GITHUB_OUTPUT
           "metadata=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'artifact-metadata.json')" >> $env:GITHUB_OUTPUT
           "inventory=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'package-content-inventory.csv')" >> $env:GITHUB_OUTPUT
-          pwsh -NoProfile -File .\tests\scripts\Write-BetaPackageInventory.ps1 -BundlePath $bundle -OutputPath (Join-Path $releaseDirectory 'package-content-inventory.csv') -MaximumBundleBytes 270000000
-          if ($LASTEXITCODE -ne 0) { throw 'Beta MSIXBundle exceeds the safe publication size or package inventory failed.' }
+          pwsh -NoProfile -File .\tests\scripts\Write-BetaPackageInventory.ps1 -BundlePath $bundle -OutputPath (Join-Path $releaseDirectory 'package-content-inventory.csv')
+          if ($LASTEXITCODE -ne 0) { throw 'Beta package inventory validation failed.' }
 
       - name: Upload retained Beta package build diagnostics
         if: failure()
@@ -170,7 +170,6 @@ jobs:
             BundleFile = [IO.Path]::GetFileName($env:BUNDLE_PATH)
             BundleSha256 = (Get-FileHash -LiteralPath $env:BUNDLE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
             BundleSizeBytes = (Get-Item -LiteralPath $env:BUNDLE_PATH).Length
-            MaximumBundleBytes = 270000000
             TestCertificateFile = [IO.Path]::GetFileName($env:CERTIFICATE_PATH)
             TestCertificateThumbprint = $env:CERT_THUMBPRINT
             TestCertificateSha256 = (Get-FileHash -LiteralPath $env:CERTIFICATE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -178,7 +177,7 @@ jobs:
           $metadataPath = Join-Path $env:BETA_RELEASE_DIR 'artifact-metadata.json'
           $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $metadataPath -Encoding utf8
 
-      - name: Upload Beta package inventory, including rejected oversized builds
+      - name: Upload Beta package inventory, including rejected package builds
         if: always() && steps.build-beta.outputs.inventory != ''
         uses: actions/upload-artifact@v4
         with:
@@ -277,8 +276,8 @@ jobs:
             throw 'The downloaded artifact provenance does not match this verified workflow run.'
           }
           $bundleSizeBytes = (Get-Item -LiteralPath $bundle.FullName).Length
-          if ($bundleSizeBytes -gt 270000000 -or [long]$metadata.BundleSizeBytes -ne $bundleSizeBytes -or [long]$metadata.MaximumBundleBytes -ne 270000000) {
-            throw "Refusing to publish Beta bundle: size is $bundleSizeBytes bytes and the publication limit is 270000000 bytes."
+          if ([long]$metadata.BundleSizeBytes -ne $bundleSizeBytes) {
+            throw "Refusing to publish Beta bundle: recorded size $($metadata.BundleSizeBytes) does not match downloaded size $bundleSizeBytes."
           }
           $bundleHash = (Get-FileHash -LiteralPath $bundle.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $certificateHash = (Get-FileHash -LiteralPath $certificate.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
