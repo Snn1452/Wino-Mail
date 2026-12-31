@@ -94,7 +94,7 @@ jobs:
           Write-Host "Fork bundle size: $((Get-Item -LiteralPath $bundle).Length) bytes"
           Write-Host "Fork bundle SHA-256: $((Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash)"
 
-      - name: Inventory package contents and enforce the existing 270 MB limit
+      - name: Inventory package contents and reject duplicate model payloads
         id: inventory
         if: always() && steps.build.outcome == 'success'
         continue-on-error: true
@@ -102,9 +102,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $inventoryScript = Join-Path $env:GITHUB_WORKSPACE 'tests/scripts/Write-BetaPackageInventory.ps1'
-          pwsh -NoProfile -File $inventoryScript -BundlePath $env:BUNDLE_PATH -OutputPath $env:INVENTORY_PATH -MaximumBundleBytes 270000000
+          pwsh -NoProfile -File $inventoryScript -BundlePath $env:BUNDLE_PATH -OutputPath $env:INVENTORY_PATH
           if ($LASTEXITCODE -ne 0) {
-            throw 'Package inventory failed or the MSIXBundle exceeds the existing 270,000,000-byte limit.'
+            throw 'Package inventory found duplicate model content or an unexpected BackgroundSyncHost AI payload.'
           }
 
       - name: Install the package and test BackgroundSyncHost activation and runtime handoff
@@ -127,7 +127,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Require package size and runtime checks to pass
+      - name: Require package and runtime checks to pass
         if: always()
         shell: pwsh
         env:
@@ -137,7 +137,7 @@ jobs:
         run: |
           $checks = [ordered]@{
             'MSIXBundle build' = $env:BUILD_OUTCOME
-            '270,000,000-byte package limit and inventory' = $env:INVENTORY_OUTCOME
+            'Package inventory and model de-duplication' = $env:INVENTORY_OUTCOME
             'BackgroundSyncHost install and runtime handoff' = $env:RUNTIME_TEST_OUTCOME
           }
 

@@ -11,6 +11,9 @@
     <_GetChildProjectCopyToPublishDirectoryItems>false</_GetChildProjectCopyToPublishDirectoryItems>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Wino.Services brings Wino.AI transitively. WinUI also references Wino.Services directly and owns its model payload;
+         exclude the package content on this adapter path so the model files are not copied into Wino.Platform.Windows. -->
+    <PackageReference Include="Wino.AI" ExcludeAssets="contentFiles" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="Microsoft.Identity.Client.Broker" />
     <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" />

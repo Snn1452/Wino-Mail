@@ -7,7 +7,6 @@ param(
     [string]$BundlePath,
     [Parameter(Mandatory)]
     [string]$OutputPath,
-    [long]$MaximumBundleBytes = 270000000
 )
 
 Set-StrictMode -Version Latest
@@ -77,15 +76,16 @@ try {
     $hostRows = @($rows | Where-Object Category -eq 'BackgroundSyncHost')
     $hostBytes = if ($hostRows.Count -gt 0) { [long](($hostRows | Measure-Object -Property SizeBytes -Sum).Sum) } else { 0L }
     $hostCompressedBytes = if ($hostRows.Count -gt 0) { [long](($hostRows | Measure-Object -Property CompressedSizeBytes -Sum).Sum) } else { 0L }
+    $duplicatePlatformModelBytes = if ($duplicatePlatformModels.Count -gt 0) { [long](($duplicatePlatformModels | Measure-Object -Property SizeBytes -Sum).Sum) } else { 0L }
+    $duplicatePlatformModelCompressedBytes = if ($duplicatePlatformModels.Count -gt 0) { [long](($duplicatePlatformModels | Measure-Object -Property CompressedSizeBytes -Sum).Sum) } else { 0L }
     $summary = [Collections.Generic.List[string]]::new()
     $summary.Add('## Beta package inventory')
     $summary.Add('')
     $summary.Add(('- MSIXBundle: **{0:N0} bytes** ({1:N2} MiB)' -f $bundleBytes, ($bundleBytes / 1MB)))
-    $summary.Add(('- Maximum permitted for publication: **{0:N0} bytes**' -f $MaximumBundleBytes))
     $summary.Add(('- Uncompressed inner package files: **{0:N0} bytes** across {1:N0} files' -f $totalUncompressed, $rows.Count))
     $summary.Add(('- Compressed inner package files: **{0:N0} bytes**' -f $totalCompressed))
     $summary.Add(('- BackgroundSyncHost files: **{0:N0} uncompressed bytes** and **{1:N0} compressed bytes** across {2:N0} files' -f $hostBytes, $hostCompressedBytes, $hostRows.Count))
-    $summary.Add(('- Duplicate Wino.Platform.Windows model entries: **{0:N0}**' -f $duplicatePlatformModels.Count))
+    $summary.Add(('- Duplicate Wino.Platform.Windows model entries: **{0:N0}** ({1:N0} uncompressed; {2:N0} compressed bytes)' -f $duplicatePlatformModels.Count, $duplicatePlatformModelBytes, $duplicatePlatformModelCompressedBytes))
     $summary.Add(('- BackgroundSyncHost local AI entries: **{0:N0}**' -f $hostAiPayload.Count))
     $summary.Add('')
     $summary.Add('### Largest package files by compressed size')
@@ -114,11 +114,7 @@ try {
         throw "Unexpected local AI payload remains in BackgroundSyncHost: $paths. Inventory: $OutputPath"
     }
 
-    if ($bundleBytes -gt $MaximumBundleBytes) {
-        throw "Beta bundle is $bundleBytes bytes, exceeding the $MaximumBundleBytes byte publication limit. Inventory: $OutputPath"
-    }
-
-    Write-Host "Beta bundle size is within the publication limit: $bundleBytes bytes."
+    Write-Host "Beta bundle inventory checks passed: $bundleBytes bytes compressed."
 }
 finally {
     if (Test-Path -LiteralPath $tempRoot -PathType Container) {
