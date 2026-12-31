@@ -6,7 +6,7 @@ param(
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Leaf })]
     [string]$BundlePath,
     [Parameter(Mandatory)]
-    [string]$OutputPath,
+    [string]$OutputPath
 )
 
 Set-StrictMode -Version Latest
