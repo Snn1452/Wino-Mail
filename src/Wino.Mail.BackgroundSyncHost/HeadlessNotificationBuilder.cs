@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.Windows.AppNotifications;
 using Serilog;
 using Windows.ApplicationModel;
 using Windows.Data.Xml.Dom;
@@ -19,7 +18,6 @@ using Wino.Core.Domain.Interfaces;
 using Wino.Core.Domain.Models.Calendar;
 using Wino.Core.Domain.Models.Notifications;
 using Wino.NotificationHost.Contracts;
-using Wino.Platform.Windows.Services;
 using Wino.Services.Interfaces;
 
 namespace Wino.Mail.BackgroundSyncHost;
@@ -31,7 +29,7 @@ internal sealed class HeadlessNotificationBuilder(
     IPreferencesService preferencesService,
     INotificationPolicyService notificationPolicyService,
     IAppLockService appLockService,
-    INotificationHostClient notificationHostClient,
+    BackgroundNotificationHostClient notificationHostClient,
     IApplicationConfiguration applicationConfiguration) : INotificationBuilder
 {
     private static readonly TimeSpan CalendarReminderDeliveryTolerance = TimeSpan.FromMinutes(5);
@@ -585,12 +583,8 @@ internal sealed class HeadlessNotificationBuilder(
         if (!decision.ShouldDeliver)
             return;
 
-        var notification = new AppNotification(payload) { Group = "wino" };
-        if (!string.IsNullOrWhiteSpace(tag))
-            notification.Tag = tag;
-
         await notificationHostClient
-            .ShowAsync(application, notification)
+            .ShowAsync(application, payload, tag)
             .ConfigureAwait(false);
     }
 

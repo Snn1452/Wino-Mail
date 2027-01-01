@@ -35,6 +35,7 @@ internal static class Program
 {
     private static readonly TimeSpan ProcessPollInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan StartupRetryDelay = TimeSpan.FromSeconds(10);
+    private static string? _packageSmokeTestFailureDetails;
 
     [STAThread]
     private static int Main(string[] args)
@@ -114,6 +115,7 @@ internal static class Program
                 "--foreground-ownership-smoke-test" => CheckForegroundOwnership(),
                 "--released-ownership-smoke-test" => CheckReleasedOwnership(),
                 "--initialization-smoke-test" => RunInitializationSmokeTestAsync().GetAwaiter().GetResult(),
+                "--notification-smoke-test" => RunNotificationSmokeTestAsync().GetAwaiter().GetResult(),
                 _ => null
             };
 
@@ -139,7 +141,15 @@ internal static class Program
 
                     using var resultFile = new FileStream(resultPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                     using var writer = new StreamWriter(resultFile);
-                    writer.Write($"{Environment.ProcessId}|{exitCode}");
+                    var failureDetails = string.Equals(argument, "--notification-smoke-test", StringComparison.OrdinalIgnoreCase)
+                        ? _packageSmokeTestFailureDetails
+                        : null;
+                    var encodedFailureDetails = string.IsNullOrWhiteSpace(failureDetails)
+                        ? null
+                        : Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(failureDetails));
+                    writer.Write(encodedFailureDetails is null
+                        ? $"{Environment.ProcessId}|{exitCode}"
+                        : $"{Environment.ProcessId}|{exitCode}|{encodedFailureDetails}");
                 }
                 catch (Exception ex)
                 {
@@ -153,6 +163,48 @@ internal static class Program
         }
 
         return null;
+    }
+
+    private static async Task<int> RunNotificationSmokeTestAsync()
+    {
+        ServiceProvider? services = null;
+        var exitCode = 0;
+
+        try
+        {
+            services = CreateServiceProvider();
+            var tag = $"wbg-{Guid.NewGuid():N}";
+            const string payload = "<toast><visual><binding template=\"ToastGeneric\"><text>Wino Mail</text><text>Background notification smoke test</text></binding></visual></toast>";
+
+            Console.WriteLine($"Dispatching packaged toast smoke test. Tag={tag}");
+            await services.GetRequiredService<BackgroundNotificationHostClient>()
+                .ShowAndWaitForSmokeAsync(NotificationHostApplication.Mail, payload, tag)
+                .ConfigureAwait(false);
+            Console.WriteLine($"Packaged toast was found in Notification Center. Tag={tag}");
+        }
+        catch (Exception ex)
+        {
+            _packageSmokeTestFailureDetails = ex.ToString();
+            Console.Error.WriteLine(ex);
+            try { Serilog.Log.Error(ex, "Packaged background notification smoke test failed."); }
+            catch { }
+            exitCode = 14;
+        }
+        finally
+        {
+            if (services is not null)
+            {
+                try { await services.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception ex)
+                {
+                    _packageSmokeTestFailureDetails ??= ex.ToString();
+                    Console.Error.WriteLine(ex);
+                    exitCode = 14;
+                }
+            }
+        }
+
+        return exitCode;
     }
 
     private static async Task<int> RunInitializationSmokeTestAsync()
@@ -363,6 +415,7 @@ internal static class Program
         services.Replace(ServiceDescriptor.Singleton<Func<ILocalMailAnalysisService>>(_ => static () => null!));
 
         services.AddWindowsPlatformServices(new NativeAppService(null, static () => Task.CompletedTask));
+        services.AddSingleton<BackgroundNotificationHostClient>();
         services.Replace(ServiceDescriptor.Singleton<IStartupIntegrationService, UnavailableStartupIntegrationService>());
         services.Replace(ServiceDescriptor.Singleton<IMicrosoftStoreService, BackgroundMicrosoftStoreService>());
         services.AddProtectedFileCredentialStorage();

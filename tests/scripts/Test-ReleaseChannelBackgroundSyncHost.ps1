@@ -50,17 +50,25 @@ function Invoke-PackagedHostSmokeTest {
             throw "BackgroundSyncHost did not write the result for $Argument (PID $processId)."
         }
 
-        $parts = (Get-Content -LiteralPath $resultPath -Raw).Trim().Split('|')
-        if ($parts.Count -ne 2) { throw "BackgroundSyncHost wrote malformed smoke-test output for $Argument." }
+        $parts = ((Get-Content -LiteralPath $resultPath -Raw).Trim() -split '\|', 3)
+        if ($parts.Count -lt 2) { throw "BackgroundSyncHost wrote malformed smoke-test output for $Argument." }
         $hostPid = [int]$parts[0]
         $exitCode = [int]$parts[1]
+        $failureDetails = if ($parts.Count -ge 3 -and -not [string]::IsNullOrWhiteSpace($parts[2])) {
+            [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[2]))
+        } else {
+            $null
+        }
 
         $exitDeadline = [DateTime]::UtcNow.AddSeconds(15)
         while ([DateTime]::UtcNow -lt $exitDeadline -and (Get-Process -Id $hostPid -ErrorAction SilentlyContinue)) {
             Start-Sleep -Milliseconds 100
         }
         if (Get-Process -Id $hostPid -ErrorAction SilentlyContinue) { throw "BackgroundSyncHost smoke process $hostPid did not exit." }
-        if ($exitCode -ne 0) { throw "BackgroundSyncHost smoke test '$Argument' failed with exit code $exitCode." }
+        if ($exitCode -ne 0) {
+            $details = if ($failureDetails) { [Environment]::NewLine + $failureDetails } else { '' }
+            throw "BackgroundSyncHost smoke test '$Argument' failed with exit code $exitCode.$details"
+        }
     }
     finally {
         Remove-Item -LiteralPath $resultPath -Force -ErrorAction SilentlyContinue
@@ -191,6 +199,7 @@ namespace Wino.CI
     $familyName = [string]$package.PackageFamilyName
     $script:BackgroundHostAumid = "$familyName!BackgroundSyncHost"
     Invoke-PackagedHostSmokeTest '--identity-smoke-test'
+    Invoke-PackagedHostSmokeTest '--notification-smoke-test'
     Invoke-PackagedHostSmokeTest '--initialization-smoke-test'
 
     $uiPid = [Wino.CI.PackagedApplicationLauncher]::Activate("$familyName!App", '')
@@ -245,7 +254,7 @@ namespace Wino.CI
     $uiProcess = $null
 
     Invoke-PackagedHostSmokeTest '--released-ownership-smoke-test'
-    Write-Host "Verified: packaged $Channel identity, full-trust AUMID activation, same-family process detection, and runtime lock handoff."
+    Write-Host "Verified: packaged $Channel identity, background notification delivery, full-trust AUMID activation, same-family process detection, and runtime lock handoff."
 }
 finally {
     if ($null -ne $uiProcess) {
