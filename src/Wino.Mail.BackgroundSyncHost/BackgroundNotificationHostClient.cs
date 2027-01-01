@@ -21,6 +21,8 @@ internal sealed class BackgroundNotificationHostClient
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(payload, nameof(payload));
+        if (!string.IsNullOrWhiteSpace(tag) && tag.Length > 64)
+            throw new ArgumentOutOfRangeException(nameof(tag), "Toast notification tags cannot exceed 64 characters.");
         cancellationToken.ThrowIfCancellationRequested();
         NotificationPayloadValidator.Validate(payload);
 
@@ -58,7 +60,7 @@ internal sealed class BackgroundNotificationHostClient
     {
         await ShowAsync(application, payload, tag, cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var applicationId = NotificationHostApplicationIds.GetApplicationId(application);
+        var applicationId = GetAppUserModelId(application);
         for (var attempt = 0; attempt < 10; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();

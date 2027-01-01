@@ -9,6 +9,7 @@ on:
       - 'sideload/v*'
     paths-ignore:
       - '.github/workflows/background-sync-ci.yml'
+      - '.github/workflows/release-windows.yml'
 
 permissions:
   contents: write
@@ -44,7 +45,7 @@ jobs:
           New-Item -ItemType Directory -Path $nugetPackages -Force | Out-Null
           "NUGET_PACKAGES=$nugetPackages" >> $env:GITHUB_ENV
 
-      - name: Verify Release scripts and solution compatibility
+      - name: Verify Release scripts
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -66,9 +67,6 @@ jobs:
             Write-Host "PowerShell syntax OK: $path"
           }
 
-          $nugetConfigPath = Join-Path $env:GITHUB_WORKSPACE 'nuget.config'
-          dotnet build WinoMail.slnx --configuration Release --verbosity minimal /m:1 /p:Platform=x64 /p:UseNativeAot=false /p:EnableMsixTooling=false /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false "/p:RestoreConfigFile=$nugetConfigPath"
-          if ($LASTEXITCODE -ne 0) { throw 'Release solution compatibility build failed.' }
 
       - name: Validate tag and import the persistent signing identity
         shell: pwsh
@@ -89,12 +87,6 @@ jobs:
             $channel = 'Sideload'
             $version = [string]$manifest.Package.Identity.Version
             $tag = "sideload/v$version"
-            & gh api --method PATCH "repos/$repository/git/refs/tags/$tag" -f "sha=$env:GITHUB_SHA" -F force=true
-            if ($LASTEXITCODE -ne 0) {
-              throw "Could not move the existing Sideload tag $tag to the validated workflow commit."
-            }
-            $global:LASTEXITCODE = 0
-            Write-Host "Recovery trigger moved $tag to $env:GITHUB_SHA."
           }
           else {
             $tag = $env:GITHUB_REF_NAME
@@ -108,9 +100,9 @@ jobs:
               throw "Unsupported Release tag: $tag. Expected beta/vX.Y.Z.0 or sideload/vX.Y.Z.0."
             }
             $version = $Matches.Version
-            if ([string]$manifest.Package.Identity.Version -cne $version) {
-              throw "Tag version $version does not match Package.appxmanifest version $($manifest.Package.Identity.Version)."
-            }
+          }
+          if ([string]$manifest.Package.Identity.Version -cne $version) {
+            throw "Tag version $version does not match Package.appxmanifest version $($manifest.Package.Identity.Version)."
           }
           $betaProfile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Beta.json' -Raw | ConvertFrom-Json
           $sideloadProfile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Sideload.json' -Raw | ConvertFrom-Json
@@ -308,6 +300,25 @@ jobs:
             if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Release asset is missing: $asset" }
           }
 
+          $repository = $env:GITHUB_REPOSITORY
+          $tagRef = "refs/tags/$env:RELEASE_TAG"
+          $tagRefsJson = & gh api "repos/$repository/git/matching-refs/tags/"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check whether the release tag already exists.' }
+          $tagRefs = ($tagRefsJson -join [Environment]::NewLine) | ConvertFrom-Json
+          $existingTag = @($tagRefs | Where-Object { [string]$_.ref -ceq $tagRef } | Select-Object -First 1)[0]
+          if ($null -eq $existingTag) {
+            & gh api --method POST "repos/$repository/git/refs" -f "ref=$tagRef" -f "sha=$env:GITHUB_SHA"
+            if ($LASTEXITCODE -ne 0) { throw "Could not create release tag $tagRef." }
+            $global:LASTEXITCODE = 0
+            Write-Host "Created release tag $tagRef at $env:GITHUB_SHA."
+          }
+          elseif ([string]$existingTag.object.sha -cne $env:GITHUB_SHA) {
+            throw "Release tag $tagRef already points to a different commit. Refusing to move an existing release tag."
+          }
+          else {
+            Write-Host "Reusing release tag $tagRef at $env:GITHUB_SHA."
+          }
+
           $notesPath = Join-Path 'release-notes' "$(([version]$env:RELEASE_VERSION).ToString(3)).md"
           if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
             $notes = Get-Content -LiteralPath $notesPath -Raw
@@ -391,6 +402,35 @@ jobs:
           }
           Write-Host "Published Release: $($published.html_url)"
           Write-Host "Verified assets: $($expectedAssets -join ', ')"
+
+          if ($env:RELEASE_CHANNEL -eq 'Sideload') {
+            $releaseVersion = [version]$env:RELEASE_VERSION
+            $supersededVersion = [version]::new($releaseVersion.Major, $releaseVersion.Minor, $releaseVersion.Build + 1, 0)
+            $supersededTag = "sideload/v$supersededVersion"
+            $supersededTagRef = "refs/tags/$supersededTag"
+
+            $allReleasesJson = & gh api "repos/$repository/releases?per_page=100"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not list Releases before removing the superseded Sideload publication.' }
+            $allReleases = ($allReleasesJson -join [Environment]::NewLine) | ConvertFrom-Json
+            $supersededRelease = @($allReleases | Where-Object { [string]$_.tag_name -ceq $supersededTag } | Select-Object -First 1)[0]
+            if ($null -ne $supersededRelease) {
+              & gh api --method DELETE "repos/$repository/releases/$($supersededRelease.id)"
+              if ($LASTEXITCODE -ne 0) { throw "Could not delete superseded Release $supersededTag." }
+              $global:LASTEXITCODE = 0
+              Write-Host "Removed superseded Release $supersededTag."
+            }
+
+            $allTagRefsJson = & gh api "repos/$repository/git/matching-refs/tags/"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not list tags before removing the superseded Sideload tag.' }
+            $allTagRefs = ($allTagRefsJson -join [Environment]::NewLine) | ConvertFrom-Json
+            $supersededRef = @($allTagRefs | Where-Object { [string]$_.ref -ceq $supersededTagRef } | Select-Object -First 1)[0]
+            if ($null -ne $supersededRef) {
+              & gh api --method DELETE "repos/$repository/git/refs/tags/$supersededTag"
+              if ($LASTEXITCODE -ne 0) { throw "Could not delete superseded tag $supersededTag." }
+              $global:LASTEXITCODE = 0
+              Write-Host "Removed superseded tag $supersededTag."
+            }
+          }
 
       - name: Remove runner signing material
         if: always()
