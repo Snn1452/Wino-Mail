@@ -191,6 +191,7 @@ namespace Wino.CI
     $familyName = [string]$package.PackageFamilyName
     $script:BackgroundHostAumid = "$familyName!BackgroundSyncHost"
     Invoke-PackagedHostSmokeTest '--identity-smoke-test'
+    Invoke-PackagedHostSmokeTest '--notification-smoke-test'
     Invoke-PackagedHostSmokeTest '--initialization-smoke-test'
 
     $uiPid = [Wino.CI.PackagedApplicationLauncher]::Activate("$familyName!App", '')
@@ -245,7 +246,7 @@ namespace Wino.CI
     $uiProcess = $null
 
     Invoke-PackagedHostSmokeTest '--released-ownership-smoke-test'
-    Write-Host "Verified: packaged $Channel identity, full-trust AUMID activation, same-family process detection, and runtime lock handoff."
+    Write-Host "Verified: packaged $Channel identity, background notification delivery, full-trust AUMID activation, same-family process detection, and runtime lock handoff."
 }
 finally {
     if ($null -ne $uiProcess) {

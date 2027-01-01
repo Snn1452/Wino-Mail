@@ -114,6 +114,7 @@ internal static class Program
                 "--foreground-ownership-smoke-test" => CheckForegroundOwnership(),
                 "--released-ownership-smoke-test" => CheckReleasedOwnership(),
                 "--initialization-smoke-test" => RunInitializationSmokeTestAsync().GetAwaiter().GetResult(),
+                "--notification-smoke-test" => RunNotificationSmokeTestAsync().GetAwaiter().GetResult(),
                 _ => null
             };
 
@@ -153,6 +154,27 @@ internal static class Program
         }
 
         return null;
+    }
+
+    private static async Task<int> RunNotificationSmokeTestAsync()
+    {
+        try
+        {
+            var tag = $"wino-background-notification-smoke-{Guid.NewGuid():N}";
+            const string payload = "<toast><visual><binding template=\"ToastGeneric\"><text>Wino Mail</text><text>Background notification smoke test</text></binding></visual></toast>";
+
+            await new BackgroundNotificationHostClient()
+                .ShowAndWaitForSmokeAsync(NotificationHostApplication.Mail, payload, tag)
+                .ConfigureAwait(false);
+
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try { Serilog.Log.Error(ex, "Packaged background notification smoke test failed."); }
+            catch { }
+            return 14;
+        }
     }
 
     private static async Task<int> RunInitializationSmokeTestAsync()
@@ -363,6 +385,7 @@ internal static class Program
         services.Replace(ServiceDescriptor.Singleton<Func<ILocalMailAnalysisService>>(_ => static () => null!));
 
         services.AddWindowsPlatformServices(new NativeAppService(null, static () => Task.CompletedTask));
+        services.AddSingleton<BackgroundNotificationHostClient>();
         services.Replace(ServiceDescriptor.Singleton<IStartupIntegrationService, UnavailableStartupIntegrationService>());
         services.Replace(ServiceDescriptor.Singleton<IMicrosoftStoreService, BackgroundMicrosoftStoreService>());
         services.AddProtectedFileCredentialStorage();
