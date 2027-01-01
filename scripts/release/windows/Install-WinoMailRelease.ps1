@@ -65,17 +65,17 @@ if ($familyName -cne [string]$metadata.PackageFamilyName) {
     throw 'The release metadata package family does not match the selected Wino package profile.'
 }
 
-$trustedCertificatePath = "Cert:\LocalMachine\TrustedPeople\$($certificate.Thumbprint)"
-if (-not (Test-Path -LiteralPath $trustedCertificatePath)) {
+$trustedPeoplePath = "Cert:\LocalMachine\TrustedPeople\$($certificate.Thumbprint)"
+if (-not (Test-Path -LiteralPath $trustedPeoplePath)) {
     $isAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     if (-not $isAdministrator) {
         throw 'On the first install only, open PowerShell as Administrator to trust the included Release certificate. Once trusted, later updates can run without elevation.'
     }
     Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' -ErrorAction Stop | Out-Null
 }
-$trustedCertificate = Get-Item -LiteralPath $trustedCertificatePath -ErrorAction Stop
+$trustedCertificate = Get-Item -LiteralPath $trustedPeoplePath -ErrorAction Stop
 if ($trustedCertificate.Thumbprint -cne $certificate.Thumbprint) {
-    throw 'The trusted certificate store does not contain the expected release signer.'
+    throw 'The trusted people store does not contain the expected Release signer.'
 }
 
 $signature = Get-AuthenticodeSignature -LiteralPath $bundlePath

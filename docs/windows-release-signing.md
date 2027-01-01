@@ -53,7 +53,7 @@ The resulting GitHub Release contains the MSIXBundle, the public signing certifi
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\Install-WinoMailRelease.ps1
 ~~~
 
-The installer validates the bundle identity, Publisher, version, SHA-256 values, signing certificate, and timestamp. It imports the included public certificate into LocalMachine\TrustedPeople once. Subsequent Releases signed by the same certificate reuse that trust.
+The installer validates the bundle identity, Publisher, version, SHA-256 values, signing certificate, and timestamp. On the first install, it imports the included public certificate into LocalMachine\TrustedPeople. This is the Windows MSIX trust store for a self-signed package publisher; the installer does not add the certificate to the Trusted Root store. Subsequent Releases signed by the same certificate reuse that trust entry.
 
 For an existing installation, the installer:
 - requires the same package family and Publisher;

@@ -72,15 +72,17 @@ $publicCertificate = [System.Security.Cryptography.X509Certificates.X509Certific
     if ($publicCertificate.Thumbprint -cne $CertificateThumbprint -or $publicCertificate.Subject -cne $publisher) {
         throw 'The public release certificate does not match the expected signer and package Publisher.'
     }
-    Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' -ErrorAction Stop | Out-Null
-    $certificateImported = $true
+    $trustedCertificatePath = "Cert:\LocalMachine\TrustedPeople\$CertificateThumbprint"
+    if (-not (Test-Path -LiteralPath $trustedCertificatePath)) {
+        Import-Certificate -FilePath $certificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' -ErrorAction Stop | Out-Null
+        $certificateImported = $true
+    }
     $bundleSignature = Get-AuthenticodeSignature -LiteralPath $bundlePath
     if ($bundleSignature.Status -ne 'Valid' -or $null -eq $bundleSignature.SignerCertificate -or
         $bundleSignature.SignerCertificate.Thumbprint -cne $CertificateThumbprint -or
         $null -eq $bundleSignature.TimeStamperCertificate) {
         throw 'The release bundle must have a valid signature from the persistent certificate and a trusted timestamp.'
     }
-    $certificateImported = $true
     $dependencyDirectory = Join-Path $releaseDirectory 'Dependencies'
     $dependencyPackages = @()
     if (Test-Path -LiteralPath $dependencyDirectory -PathType Container) {

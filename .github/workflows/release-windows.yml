@@ -2,30 +2,40 @@ name: Publish signed Windows Release
 
 on:
   push:
+    branches:
+      - feature/background-sync
     tags:
       - 'beta/v*'
       - 'sideload/v*'
+    paths-ignore:
+      - '.github/workflows/background-sync-ci.yml'
+      - '.github/workflows/release-windows.yml'
 
 permissions:
   contents: write
 
 concurrency:
   group: windows-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
+  background-sync-ci:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/background-sync' && !contains(github.event.head_commit.message, '[publish-sideload]')
+    uses: ./.github/workflows/background-sync-ci.yml
+
   release:
+    if: startsWith(github.ref, 'refs/tags/') || (github.ref == 'refs/heads/feature/background-sync' && contains(github.event.head_commit.message, '[publish-sideload]'))
     name: Build, install-test, and publish signed Windows Release
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
       - name: Check out the tagged source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.ref }}
 
       - name: Set up the repository-pinned .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.100
       - name: Keep NuGet packages on the runner temporary drive
@@ -34,6 +44,28 @@ jobs:
           $nugetPackages = Join-Path $env:RUNNER_TEMP 'nuget-packages'
           New-Item -ItemType Directory -Path $nugetPackages -Force | Out-Null
           "NUGET_PACKAGES=$nugetPackages" >> $env:GITHUB_ENV
+
+      - name: Verify Release scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $paths = @(
+            'scripts/release/windows/Initialize-ReleaseSigning.ps1'
+            'scripts/release/windows/Build-ReleaseChannelBundle.ps1'
+            'scripts/release/windows/Install-WinoMailRelease.ps1'
+            'tests/scripts/Test-ReleaseChannelBackgroundSyncHost.ps1'
+          )
+          foreach ($path in $paths) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required Release script is missing: $path" }
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $path).Path, [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $details = ($parseErrors | ForEach-Object { "{0}:{1}: {2}" -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message }) -join [Environment]::NewLine
+              throw ("PowerShell parser errors in " + $path + [Environment]::NewLine + $details)
+            }
+            Write-Host "PowerShell syntax OK: $path"
+          }
 
       - name: Validate tag and import the persistent signing identity
         shell: pwsh
@@ -48,22 +80,29 @@ jobs:
             throw 'Persistent Release signing secrets are missing. Run scripts/release/windows/Initialize-ReleaseSigning.ps1 once from Windows.'
           }
 
-          $tag = $env:GITHUB_REF_NAME
-          if ($tag -match '^beta/v(?<Version>[0-9]+\.[0-9]+\.[0-9]+\.0)$') {
-            $channel = 'Beta'
-          }
-          elseif ($tag -match '^sideload/v(?<Version>[0-9]+\.[0-9]+\.[0-9]+\.0)$') {
+          $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
+          $repository = $env:GITHUB_REPOSITORY
+          if ($env:GITHUB_REF_TYPE -eq 'branch') {
             $channel = 'Sideload'
+            $version = [string]$manifest.Package.Identity.Version
+            $tag = "sideload/v$version"
           }
           else {
-            throw "Unsupported Release tag: $tag. Expected beta/vX.Y.Z.0 or sideload/vX.Y.Z.0."
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -match '^beta/v(?<Version>[0-9]+\.[0-9]+\.[0-9]+\.0)$') {
+              $channel = 'Beta'
+            }
+            elseif ($tag -match '^sideload/v(?<Version>[0-9]+\.[0-9]+\.[0-9]+\.0)$') {
+              $channel = 'Sideload'
+            }
+            else {
+              throw "Unsupported Release tag: $tag. Expected beta/vX.Y.Z.0 or sideload/vX.Y.Z.0."
+            }
+            $version = $Matches.Version
           }
-          $version = $Matches.Version
-          $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
           if ([string]$manifest.Package.Identity.Version -cne $version) {
             throw "Tag version $version does not match Package.appxmanifest version $($manifest.Package.Identity.Version)."
           }
-
           $betaProfile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Beta.json' -Raw | ConvertFrom-Json
           $sideloadProfile = Get-Content -LiteralPath 'scripts/release/windows/profiles/Sideload.json' -Raw | ConvertFrom-Json
           if ([string]$betaProfile.Publisher -cne [string]$sideloadProfile.Publisher) {
@@ -71,10 +110,13 @@ jobs:
           }
           $profile = if ($channel -eq 'Beta') { $betaProfile } else { $sideloadProfile }
 
-          $repository = $env:GITHUB_REPOSITORY
-          $existingReleaseJson = & gh api "repos/$repository/releases/tags/$tag" 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            $existingRelease = ($existingReleaseJson -join [Environment]::NewLine) | ConvertFrom-Json
+          $existingReleasesJson = & gh api "repos/$repository/releases?per_page=100"
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Could not query the existing GitHub Releases.'
+          }
+          $existingReleases = ($existingReleasesJson -join [Environment]::NewLine) | ConvertFrom-Json
+          $existingRelease = @($existingReleases | Where-Object { [string]$_.tag_name -ceq $tag } | Select-Object -First 1)[0]
+          if ($null -ne $existingRelease) {
             if (-not [bool]$existingRelease.draft) {
               throw "Release $tag is already published. Published Release assets are immutable."
             }
@@ -88,8 +130,8 @@ jobs:
           else {
             $existingReleaseId = ''
           }
+          $global:LASTEXITCODE = 0
           "EXISTING_RELEASE_ID=$existingReleaseId" >> $env:GITHUB_ENV
-
           $pfxPath = Join-Path $env:RUNNER_TEMP 'WinoMail_ReleaseSigning.pfx'
           $pfxBytes = [Convert]::FromBase64String($env:WINO_RELEASE_SIGNING_PFX_BASE64)
           [IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
@@ -112,7 +154,7 @@ jobs:
 
           $publicCertificatePath = Join-Path $env:RUNNER_TEMP 'WinoMail_ReleaseSigning.cer'
           Export-Certificate -Cert $certificate -FilePath $publicCertificatePath -Type CERT -Force | Out-Null
-          Import-Certificate -FilePath $publicCertificatePath -CertStoreLocation 'Cert:\CurrentUser\TrustedPeople' -ErrorAction Stop | Out-Null
+          Import-Certificate -FilePath $publicCertificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' -ErrorAction Stop | Out-Null
 
           "RELEASE_CHANNEL=$channel" >> $env:GITHUB_ENV
           "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
@@ -128,7 +170,7 @@ jobs:
         id: build
         shell: pwsh
         run: |
-          pwsh -NoProfile -File tests/scripts/Build-ReleaseChannelBundle.ps1 -Channel $env:RELEASE_CHANNEL -CertificateThumbprint $env:CERT_THUMBPRINT
+          pwsh -NoProfile -File scripts/release/windows/Build-ReleaseChannelBundle.ps1 -Channel $env:RELEASE_CHANNEL -CertificateThumbprint $env:CERT_THUMBPRINT
           if ($LASTEXITCODE -ne 0) { throw 'Signed Release build failed.' }
 
       - name: Inventory the final MSIXBundle
@@ -257,6 +299,25 @@ jobs:
             if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Release asset is missing: $asset" }
           }
 
+          $repository = $env:GITHUB_REPOSITORY
+          $tagRef = "refs/tags/$env:RELEASE_TAG"
+          $tagRefsJson = & gh api "repos/$repository/git/matching-refs/tags/"
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check whether the release tag already exists.' }
+          $tagRefs = ($tagRefsJson -join [Environment]::NewLine) | ConvertFrom-Json
+          $existingTag = @($tagRefs | Where-Object { [string]$_.ref -ceq $tagRef } | Select-Object -First 1)[0]
+          if ($null -eq $existingTag) {
+            & gh api --method POST "repos/$repository/git/refs" -f "ref=$tagRef" -f "sha=$env:GITHUB_SHA"
+            if ($LASTEXITCODE -ne 0) { throw "Could not create release tag $tagRef." }
+            $global:LASTEXITCODE = 0
+            Write-Host "Created release tag $tagRef at $env:GITHUB_SHA."
+          }
+          elseif ([string]$existingTag.object.sha -cne $env:GITHUB_SHA) {
+            throw "Release tag $tagRef already points to a different commit. Refusing to move an existing release tag."
+          }
+          else {
+            Write-Host "Reusing release tag $tagRef at $env:GITHUB_SHA."
+          }
+
           $notesPath = Join-Path 'release-notes' "$(([version]$env:RELEASE_VERSION).ToString(3)).md"
           if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
             $notes = Get-Content -LiteralPath $notesPath -Raw
@@ -277,10 +338,15 @@ jobs:
             & gh @releaseArgs
             if ($LASTEXITCODE -ne 0) { throw "Draft GitHub Release $env:RELEASE_TAG could not be created." }
 
-            $releaseJson = & gh api "repos/$repository/releases/tags/$env:RELEASE_TAG"
-            if ($LASTEXITCODE -ne 0) { throw 'The draft Release was created but could not be read back.' }
-            $release = ($releaseJson -join [Environment]::NewLine) | ConvertFrom-Json
-            $releaseId = [string]$release.id
+            $releaseListJson = & gh api "repos/$repository/releases?per_page=100"
+            if ($LASTEXITCODE -ne 0) { throw 'The draft Release was created but the Releases list could not be read back.' }
+            $releaseList = ($releaseListJson -join [Environment]::NewLine) | ConvertFrom-Json
+            $createdReleases = @($releaseList | Where-Object { [string]$_.tag_name -ceq $env:RELEASE_TAG })
+            if ($createdReleases.Count -ne 1) {
+              throw "Expected exactly one draft Release for $env:RELEASE_TAG after creation; found $($createdReleases.Count)."
+            }
+            $releaseId = [string]$createdReleases[0].id
+            if ([string]::IsNullOrWhiteSpace($releaseId)) { throw "The draft Release for $env:RELEASE_TAG has no database ID." }
           }
           else {
             $expectedAssetNames = @($expectedAssets)
@@ -289,13 +355,22 @@ jobs:
             $existingAssetsText = $existingAssetsJson -join [Environment]::NewLine
             $existingAssets = @($existingAssetsText | ConvertFrom-Json)
             foreach ($existingAsset in $existingAssets) {
-              if ($expectedAssetNames -notcontains [string]$existingAsset.name) {
-                gh api --method DELETE "repos/$repository/releases/assets/$($existingAsset.id)"
-                if ($LASTEXITCODE -ne 0) { throw "Could not remove obsolete draft asset $($existingAsset.name)." }
-              }
+              gh api --method DELETE "repos/$repository/releases/assets/$($existingAsset.id)"
+              if ($LASTEXITCODE -ne 0) { throw "Could not remove draft asset $($existingAsset.name)." }
             }
-            & gh release upload $env:RELEASE_TAG @assets --clobber --repo $repository
-            if ($LASTEXITCODE -ne 0) { throw "Assets could not be uploaded to draft Release $env:RELEASE_TAG." }
+
+            $uploadHeaders = @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept = 'application/vnd.github+json'
+              'X-GitHub-Api-Version' = '2022-11-28'
+            }
+            foreach ($asset in $assets) {
+              $assetName = [IO.Path]::GetFileName($asset)
+              $escapedAssetName = [Uri]::EscapeDataString($assetName)
+              $uploadUri = "https://uploads.github.com/repos/$repository/releases/$releaseId/assets?name=$escapedAssetName"
+              Invoke-RestMethod -Uri $uploadUri -Method Post -Headers $uploadHeaders -ContentType 'application/octet-stream' -InFile $asset | Out-Null
+              Write-Host "Uploaded Release asset by ID: $assetName"
+            }
           }
 
           $releaseJson = & gh api "repos/$repository/releases/$releaseId"
@@ -332,7 +407,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:CERT_THUMBPRINT) {
-            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople')) {
+            foreach ($store in @('Cert:\CurrentUser\My', 'Cert:\CurrentUser\TrustedPeople', 'Cert:\LocalMachine\TrustedPeople')) {
               Get-ChildItem -LiteralPath $store -ErrorAction SilentlyContinue |
                 Where-Object Thumbprint -eq $env:CERT_THUMBPRINT |
                 Remove-Item -Force -ErrorAction SilentlyContinue

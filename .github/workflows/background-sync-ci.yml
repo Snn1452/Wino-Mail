@@ -1,20 +1,7 @@
 name: Windows Background Sync CI
 
 on:
-  push:
-    branches:
-      - feature/background-sync
-    paths:
-      - '.github/workflows/background-sync-ci.yml'
-      - '.github/workflows/release-windows.yml'
-      - 'src/**'
-      - 'tests/**'
-      - 'scripts/**'
-      - 'build/**'
-      - 'Directory.*'
-      - 'WinoMail.slnx'
-      - 'global.json'
-      - 'nuget.config'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -33,7 +20,7 @@ jobs:
       NUGET_CONFIG_PATH: ${{ github.workspace }}\\nuget.config
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Parse PowerShell release and installer scripts
         shell: pwsh
@@ -71,7 +58,7 @@ jobs:
 
       - name: Set up .NET SDK
         if: env.DOTNET_SDK_PRESENT != 'true'
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.100
 
@@ -88,7 +75,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Check installed .NET 11 SDK
         shell: pwsh
@@ -104,7 +91,7 @@ jobs:
 
       - name: Set up .NET SDK
         if: env.DOTNET_SDK_PRESENT != 'true'
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.100
 
@@ -118,65 +105,74 @@ jobs:
           "PACKAGE_PUBLISHER=$($profile.Publisher)" >> $env:GITHUB_ENV
           "PACKAGE_NAME=$($profile.PackageName)" >> $env:GITHUB_ENV
 
-      - name: Create ephemeral Sideload test certificate
+      - name: Create temporary persistent-release test certificate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:PACKAGE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddHours(2)
+          $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject $env:PACKAGE_PUBLISHER -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(1)
           if ($null -eq $certificate -or -not $certificate.HasPrivateKey) {
-            throw 'Could not create the Sideload test signing certificate.'
+            throw 'Could not create the temporary Release signing test certificate.'
+          }
+          $publicCertificatePath = Join-Path $env:RUNNER_TEMP 'WinoMail_Sideload_TestCertificate.cer'
+          Export-Certificate -Cert $certificate -FilePath $publicCertificatePath -Type CERT -Force | Out-Null
+          try {
+            Import-Certificate -FilePath $publicCertificatePath -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' -ErrorAction Stop | Out-Null
+          }
+          finally {
+            Remove-Item -LiteralPath $publicCertificatePath -Force -ErrorAction SilentlyContinue
           }
           "CERT_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
 
-      - name: Build installable Sideload MSIXBundle
+      - name: Build and sign the Release Sideload MSIXBundle
         id: build-sideload
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          pwsh -NoProfile -File .\\tests\\scripts\\Build-Sideload-TestBundle.ps1 -CertificateThumbprint $env:CERT_THUMBPRINT 
-          if ($LASTEXITCODE -ne 0) { throw 'Sideload MSIXBundle build failed.' }
+          pwsh -NoProfile -File .\\scripts\\release\\windows\\Build-ReleaseChannelBundle.ps1 -Channel Sideload -CertificateThumbprint $env:CERT_THUMBPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'Persistent Release signing build failed.' }
 
           $manifest = [xml](Get-Content -LiteralPath 'src/Wino.Mail.WinUI/Package.appxmanifest' -Raw)
           $version = [string]$manifest.Package.Identity.Version
-          $releaseDirectory = Join-Path (Join-Path (Join-Path $env:RUNNER_TEMP 'Wino Sideload Test Releases') $version) 'Sideload'
+          $releaseDirectory = Join-Path (Join-Path (Join-Path $env:RUNNER_TEMP 'Wino Verified Releases') $version) 'Sideload'
           $bundle = Join-Path $releaseDirectory "WinoMail_SideloadRelease_$(([version]$version).ToString(3)).msixbundle"
-          $certificate = Join-Path $releaseDirectory 'WinoMail_Sideload_TestCertificate.cer'
+          $certificate = Join-Path $releaseDirectory 'WinoMail_ReleaseSigning.cer'
           foreach ($file in @($bundle, $certificate)) {
-            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required Sideload output is missing: $file" }
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required signed Release output is missing: $file" }
           }
-          "inventory=$(Join-Path (Resolve-Path -LiteralPath $releaseDirectory).Path 'package-content-inventory.csv')" >> $env:GITHUB_OUTPUT
-          pwsh -NoProfile -File .\tests\scripts\Write-SideloadPackageInventory.ps1 -BundlePath $bundle -OutputPath (Join-Path $releaseDirectory 'package-content-inventory.csv')
+          $inventory = Join-Path $releaseDirectory 'package-content-inventory.csv'
+          "inventory=$inventory" >> $env:GITHUB_OUTPUT
+          pwsh -NoProfile -File .\\tests\\scripts\\Write-SideloadPackageInventory.ps1 -BundlePath $bundle -OutputPath $inventory
           if ($LASTEXITCODE -ne 0) { throw 'Sideload package inventory validation failed.' }
 
       - name: Upload retained Sideload package build diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Sideload-package-build-diagnostics
-          path: ${{ runner.temp }}/Wino Sideload Test Releases/.staging/**/logs/*.log
+          path: ${{ runner.temp }}/Wino Verified Releases/.staging/**/logs/*.log
           if-no-files-found: warn
           retention-days: 7
 
       - name: Upload foreground Release symbols separately
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Sideload-Release-Symbols
           path: |
-            ${{ runner.temp }}/Wino Sideload Test Releases/*/Symbols
-            ${{ runner.temp }}/Wino Sideload Test Releases/.staging/*/exports/x64/symbols
+            ${{ runner.temp }}/Wino Verified Releases/*/Symbols
+            ${{ runner.temp }}/Wino Verified Releases/.staging/*/exports/x64/symbols
           if-no-files-found: warn
           retention-days: 14
 
       - name: Install Sideload test package and verify runtime ownership handoff
         shell: pwsh
         run: |
-          pwsh -NoProfile -File .\\tests\\scripts\\Test-Sideload-BackgroundSyncHost.ps1 -CertificateThumbprint $env:CERT_THUMBPRINT
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged BackgroundSyncHost runtime tests failed.' }
+          pwsh -NoProfile -File .\\tests\\scripts\\Test-ReleaseChannelBackgroundSyncHost.ps1 -Channel Sideload -CertificateThumbprint $env:CERT_THUMBPRINT
+          if ($LASTEXITCODE -ne 0) { throw 'Signed Release package installation or BackgroundSyncHost runtime tests failed.' }
 
       - name: Upload Sideload package inventory, including rejected package builds
         if: always() && steps.build-sideload.outputs.inventory != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Sideload-package-content-inventory
           path: ${{ steps.build-sideload.outputs.inventory }}
